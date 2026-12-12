@@ -71,6 +71,7 @@ const trees = new WeakMap()
 const contexts = new WeakMap()
 const components = new WeakMap()
 const radii = new WeakMap()
+const spheres = new WeakMap()
 const validated = new WeakSet()
 const epsilon = 1e-8
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -291,6 +292,15 @@ export function getCollisionRadius(model) {
 function boundingSphere(model) {
     const geometry = model.collisionGeometry
     validateGeometry(geometry)
+    const matrix = model.model || mat4.create()
+    const scale = model.scale === undefined ? 1 : model.scale
+    const cached = spheres.get(model)
+    if (cached && cached.geometry === geometry && cached.scale === scale &&
+        cached.matrix.length === matrix.length &&
+        cached.matrix.every((value, index) => value === matrix[index])) {
+        return cached.sphere
+    }
+
     let radius = radii.get(geometry)
     if (radius === undefined) {
         radius = 0
@@ -301,17 +311,22 @@ function boundingSphere(model) {
         }
         radii.set(geometry, radius)
     }
-    const matrix = model.model || mat4.create()
-    const scale = model.scale === undefined ? 1 : model.scale
     const columns = [[matrix[0], matrix[1], matrix[2]],
         [matrix[4], matrix[5], matrix[6]], [matrix[8], matrix[9], matrix[10]]]
     const factor = Math.sqrt(Math.max(...columns.map((column) =>
         columns.reduce((sum, other) => sum + Math.abs(dot(column, other)), 0)
     )))
-    return {
+    const sphere = {
         center: [matrix[12] * scale, matrix[13] * scale, matrix[14] * scale],
         radius: radius * Math.abs(scale) * factor,
     }
+    spheres.set(model, {
+        geometry,
+        matrix: Array.from(matrix),
+        scale,
+        sphere,
+    })
+    return sphere
 }
 
 export function getFormationSpacing(model) {

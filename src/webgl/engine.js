@@ -605,9 +605,11 @@ class Engine {
             lastTime = time
             frame = (frame + 1) % 4096
             if (time - lastGuiRefresh >= 100) {
+                const guiRefreshStart = performance.now()
                 engine.gui.refresh()
                 selection.refresh()
                 lastGuiRefresh = time
+                console.log(`[engine] GUI refresh: ${(performance.now() - guiRefreshStart).toFixed(2)} ms`)
             }
 
             const previousPositions = new Map(engine.models
@@ -667,6 +669,7 @@ class Engine {
             }
 
             if (time >= nextAIUpdate) {
+                const aiUpdateStart = performance.now()
                 nextAIUpdate = time + AI_REFRESH
                 for (const botAI of engine.botAIs) {
                     for (const shot of botAI.update(
@@ -679,6 +682,7 @@ class Engine {
                         spawnProjectile(shot.shooter, shot.target)
                     }
                 }
+                console.log(`[engine] AI update: ${(performance.now() - aiUpdateStart).toFixed(2)} ms`)
             }
 
             function renderWorld(targetBuffer, worldProjection, viewMatrix, drawStars = false) {
