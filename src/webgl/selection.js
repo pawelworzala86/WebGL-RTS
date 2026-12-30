@@ -1,5 +1,6 @@
 import BuildingModel from './model/game/buildingModel.js'
 import { getFormationSpacing } from './collisionGeometry.js'
+import { createViewRay } from './intersect.js'
 
 export default function createSelection({
     canvas,
@@ -12,7 +13,7 @@ export default function createSelection({
     playerGroup = 'player',
     isModelVisible = () => true,
 }) {
-    const { mat4, vec3, vec4 } = glMatrix
+    const { mat4, vec4 } = glMatrix
     let selectedModels = []
     const selectionPanel = document.getElementById('selectionPanel')
     const selectionCount = document.getElementById('selectionCount')
@@ -163,37 +164,22 @@ export default function createSelection({
     }
 
     function getGroundPoint(pixelX, pixelY) {
-        if (pixelX < 0 || pixelY < 0 || pixelX >= canvas.width || pixelY >= canvas.height) return null
-
-        const ndcX = (2 * (Math.floor(pixelX) + 0.5)) / canvas.width - 1
-        const ndcY = (2 * (Math.floor(pixelY) + 0.5)) / canvas.height - 1
-        const viewProjection = mat4.create()
-        mat4.multiply(viewProjection, projection, camera.getViewMatrix())
-
-        const inverseViewProjection = mat4.create()
-        if (!mat4.invert(inverseViewProjection, viewProjection)) return null
-
-        const near = vec4.fromValues(ndcX, ndcY, -1, 1)
-        const far = vec4.fromValues(ndcX, ndcY, 1, 1)
-        vec4.transformMat4(near, near, inverseViewProjection)
-        vec4.transformMat4(far, far, inverseViewProjection)
-        if (near[3] === 0 || far[3] === 0) return null
-
-        for (let i = 0; i < 3; i++) {
-            near[i] /= near[3]
-            far[i] /= far[3]
-        }
-
-        const directionY = far[1] - near[1]
-        if (Math.abs(directionY) < 1e-8) return null
-        const distance = -near[1] / directionY
-        if (distance < 0 || distance > 1) return null
-
-        return vec3.fromValues(
-            near[0] + (far[0] - near[0]) * distance,
-            0,
-            near[2] + (far[2] - near[2]) * distance
+        const ray = createViewRay(
+            pixelX,
+            pixelY,
+            canvas.width,
+            canvas.height,
+            projection,
+            camera.getViewMatrix()
         )
+        if (!ray || Math.abs(ray.direction[1]) < 1e-8) return null
+        const distance = -ray.origin[1] / ray.direction[1]
+        if (distance < 0 || distance > ray.maxDistance) return null
+        return [
+            ray.origin[0] + ray.direction[0] * distance,
+            0,
+            ray.origin[2] + ray.direction[2] * distance,
+        ]
     }
 
     function getScreenBounds(model, canvasRect) {
@@ -255,7 +241,7 @@ export default function createSelection({
 
     canvas.addEventListener('mousedown', (event) => {
         if (event.button !== 0) return
-        if (camera.mode === 'TEST') return
+        if (camera.mode === 'EVE') return
         selectionStart = { x: event.clientX, y: event.clientY }
         isDraggingSelection = false
     })
@@ -300,7 +286,7 @@ export default function createSelection({
     })
 
     canvas.addEventListener('click', (event) => {
-        if (camera.mode === 'TEST') return
+        if (camera.mode === 'EVE') return
         if (suppressNextClick) {
             suppressNextClick = false
             return

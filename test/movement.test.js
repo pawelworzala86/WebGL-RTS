@@ -106,6 +106,35 @@ function isOutside(model, staticModel) {
     return sweepModels(model, model.position, model.position, staticModel) === null
 }
 
+test('EVE steering supports approach, orbit and keep at range orders', () => {
+    const target = mover([0, 0, 0])
+    const ship = mover([10, 0, 0])
+
+    ship.setSteeringOrder('APPROACH', target, 3)
+    for (let frame = 0; frame < 200 && ship.steeringOrder; frame++) {
+        update([ship, target], 0.05)
+        if (Math.hypot(ship.position[0], ship.position[2]) <= 1.1) break
+    }
+    const approachDistance = Math.hypot(ship.position[0], ship.position[2])
+    assert.ok(Math.abs(approachDistance - 3) < 0.3,
+        `approach stopped at ${approachDistance}`)
+
+    ship.position = [4, 0, 0]
+    ship.setSteeringOrder('KEEP_RANGE', target, 4)
+    for (let frame = 0; frame < 40; frame++) update([ship, target], 0.05)
+    assert.ok(Math.abs(Math.hypot(ship.position[0], ship.position[2]) - 4) < 0.2)
+
+    ship.setSteeringOrder('ORBIT', target, 4)
+    const before = [...ship.position]
+    for (let frame = 0; frame < 20; frame++) update([ship, target], 0.05)
+    assert.notDeepEqual([...ship.position], before)
+    assert.ok(Math.abs(Math.hypot(ship.position[0], ship.position[2]) - 4) < 0.3)
+
+    ship.clearSteeringOrder()
+    ship.setPath([])
+    assert.equal(ship.steeringOrder, null)
+})
+
 test('starting layouts keep bases apart and provide nearby, scattered resources', () => {
     const distance = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2])
     const layouts = []

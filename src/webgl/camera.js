@@ -4,6 +4,10 @@ function toRadian(a) {
     return a * Math.PI / 180;
 }
 
+function clamp(value, min, max) {
+    return Math.max(min, Math.min(max, value))
+}
+
 export class Camera {
     constructor(position = [0, 10, 10], target = [0, 0, 0], mode = 'RTS') {
         // Pozycja i cel (punkt na ziemi, wokół którego krąży kamera)
@@ -36,9 +40,26 @@ export class Camera {
         this.followDistance = 5;
         this.followHeight = 1.2;
         this.followSmoothing = 8;
+        this.steeringMode = null;
+
+        this.eve = {
+            pivot: vec3.clone(this.target),
+            desiredPivot: vec3.clone(this.target),
+            yaw: toRadian(this.yaw),
+            desiredYaw: toRadian(this.yaw),
+            pitch: toRadian(this.pitch),
+            desiredPitch: toRadian(this.pitch),
+            distance: this.followDistance,
+            desiredDistance: this.followDistance,
+            minDist: 2.5,
+            maxDist: 12,
+            damping: 8,
+            targetId: null,
+            target: null,
+        };
 
         this._mode = 'RTS';
-        this._modes = ['RTS', 'FPS', 'TPP', 'TEST'];
+        this._modes = ['RTS', 'FPS', 'TPP', 'EVE'];
         this.updateCameraVectors();
         this.mode = mode;
     }
@@ -48,7 +69,7 @@ export class Camera {
     }
 
     set modes(modes) {
-        const supportedModes = ['RTS', 'FPS', 'TPP', 'TEST'];
+        const supportedModes = ['RTS', 'FPS', 'TPP', 'EVE'];
         if (!Array.isArray(modes) ||
             modes.length === 0 ||
             modes.some((mode) => !supportedModes.includes(mode)) ||
@@ -66,13 +87,15 @@ export class Camera {
 
     set mode(mode) {
         if (!this._modes.includes(mode) ||
-            (['TPP', 'TEST'].includes(mode) && !this.followTarget)) {
+            (['TPP', 'EVE'].includes(mode) && !this.followTarget)) {
             throw new RangeError(`Unsupported camera mode: ${mode}`);
         }
         if (mode === this._mode) return;
 
         if (mode === 'RTS') {
             this.followTarget = null;
+            this.eve.target = null;
+            this.eve.targetId = null;
             this.pitch = Math.max(this.minPitch, Math.min(this.maxPitch, this.pitch));
             this.updateCameraVectors();
             vec3.scaleAndAdd(this.target, this.position, this.front, this.distance);
@@ -86,10 +109,11 @@ export class Camera {
     }
 
     follow(model, mode = 'TPP') {
-        if (!this._modes.includes(mode) || !['TPP', 'TEST'].includes(mode)) return false;
+        if (!this._modes.includes(mode) || !['TPP', 'EVE'].includes(mode)) return false;
+        if (!model?.position) return false;
         this.followTarget = model;
         this._mode = mode;
-        if (mode === 'TEST') {
+        if (mode === 'EVE') {
             if (typeof model.getFlightBasis === 'function') {
                 const { forward } = model.getFlightBasis();
                 this.yaw = Math.atan2(forward[2], forward[0]) * 180 / Math.PI;
@@ -97,13 +121,43 @@ export class Camera {
                     Math.max(-1, Math.min(1, forward[1]))
                 ) * 180 / Math.PI;
             }
+            this.pitch = clamp(
+                this.pitch,
+                -180 / Math.PI * (Math.PI / 2 - 0.01),
+                180 / Math.PI * (Math.PI / 2 - 0.01)
+            );
             vec3.copy(this.target, model.position);
+            vec3.copy(this.eve.pivot, model.position);
+            vec3.copy(this.eve.desiredPivot, model.position);
+            this.eve.yaw = toRadian(this.yaw);
+            this.eve.desiredYaw = this.eve.yaw;
+            this.eve.pitch = toRadian(this.pitch);
+            this.eve.desiredPitch = this.eve.pitch;
+            this.eve.distance = this.followDistance;
+            this.eve.desiredDistance = this.followDistance;
+            this.focusTarget(model, true);
             this.updateCameraVectors();
-            this.updatePositionFromTarget(this.followDistance);
+            this.updateEvePosition();
         }
         return true;
     }
 
+    focusTarget(target, immediate = false) {
+        if (!target?.position) return false;
+        this.eve.target = target;
+        this.eve.targetId = target.id ?? target;
+        vec3.copy(this.eve.desiredPivot, target.position);
+        if (immediate) {
+            vec3.copy(this.eve.pivot, target.position);
+            vec3.copy(this.target, target.position);
+        }
+        return true;
+    }
+
+    clearFocus() {
+        if (!this.followTarget) return;
+        this.focusTarget(this.followTarget);
+    }
     // Zwraca macierz widoku (View Matrix) dla WebGL
     getViewMatrix() {
         let view = mat4.create();
@@ -118,21 +172,23 @@ export class Camera {
     }
 
     updateFollow(deltaTime) {
-        if (!['TPP', 'TEST'].includes(this.mode) || !this.followTarget) return;
+        if (!['TPP', 'EVE'].includes(this.mode) || !this.followTarget) return;
 
         const model = this.followTarget;
-        if (this.mode === 'TEST') {
-            const desiredTarget = vec3.fromValues(...model.position);
-            const smoothing = 1 - Math.exp(-this.followSmoothing * deltaTime);
-            vec3.lerp(this.target, this.target, desiredTarget, smoothing);
-            const desiredPosition = vec3.create();
-            vec3.scaleAndAdd(
-                desiredPosition,
-                this.target,
-                this.front,
-                -this.followDistance
-            );
-            vec3.lerp(this.position, this.position, desiredPosition, smoothing);
+        if (this.mode === 'EVE') {
+            const safeDeltaTime = clamp(Number.isFinite(deltaTime) ? deltaTime : 0, 0, 0.05);
+            const smoothing = 1 - Math.exp(-this.eve.damping * safeDeltaTime);
+            const focus = this.eve.target;
+            if (focus?.position) vec3.copy(this.eve.desiredPivot, focus.position);
+            vec3.lerp(this.eve.pivot, this.eve.pivot, this.eve.desiredPivot, smoothing);
+            this.eve.yaw += (this.eve.desiredYaw - this.eve.yaw) * smoothing;
+            this.eve.pitch += (this.eve.desiredPitch - this.eve.pitch) * smoothing;
+            this.eve.distance +=
+                (this.eve.desiredDistance - this.eve.distance) * smoothing;
+            vec3.copy(this.target, this.eve.pivot);
+            this.yaw = this.eve.desiredYaw * 180 / Math.PI;
+            this.pitch = this.eve.desiredPitch * 180 / Math.PI;
+            this.updateEvePosition();
             return;
         }
 
@@ -198,6 +254,19 @@ export class Camera {
 
     // Obrót (orbitowanie) wokół punktu target (np. Prawym przyciskiem myszy)
     processMouseOrbit(xoffset, yoffset) {
+        if (this.mode === 'EVE') {
+            const epsilon = 0.01;
+            this.eve.desiredYaw += toRadian(xoffset * this.mouseSensitivity);
+            this.eve.desiredPitch = clamp(
+                this.eve.desiredPitch + toRadian(yoffset * this.mouseSensitivity),
+                -Math.PI / 2 + epsilon,
+                Math.PI / 2 - epsilon
+            );
+            this.yaw = this.eve.desiredYaw * 180 / Math.PI;
+            this.pitch = this.eve.desiredPitch * 180 / Math.PI;
+            return;
+        }
+
         const sensitivity = this.mode === 'FPS' ? this.fpsMouseSensitivity : this.mouseSensitivity;
         xoffset *= sensitivity;
         yoffset *= sensitivity;
@@ -216,11 +285,21 @@ export class Camera {
 
     // Zooming (Scroll myszy)
     processMouseScroll(yoffset) {
-        if (this.mode === 'TPP' || this.mode === 'TEST') {
-            this.followDistance = Math.max(
+        if (this.mode === 'EVE') {
+            this.eve.desiredDistance = clamp(
+                this.eve.desiredDistance * Math.exp(yoffset * this.zoomSensitivity),
+                this.eve.minDist,
+                this.eve.maxDist
+            );
+            this.followDistance = this.eve.desiredDistance;
+            return;
+        }
+        if (this.mode === 'TPP') {
+            this.followDistance = clamp(
+                this.followDistance * Math.exp(yoffset * this.zoomSensitivity),
                 2.5,
-                Math.min(12, this.followDistance * Math.exp(yoffset * this.zoomSensitivity))
-            )
+                12
+            );
             return
         }
         if (this.mode === 'FPS') return;
@@ -257,6 +336,23 @@ export class Camera {
         let offset = vec3.create();
         vec3.scale(offset, this.front, distance);
         vec3.sub(this.position, this.target, offset);
+    }
+
+    updateEvePosition() {
+        const cosine = Math.cos(this.eve.pitch);
+        const offset = vec3.fromValues(
+            -Math.cos(this.eve.yaw) * cosine * this.eve.distance,
+            -Math.sin(this.eve.pitch) * this.eve.distance,
+            -Math.sin(this.eve.yaw) * cosine * this.eve.distance
+        );
+        vec3.add(this.position, this.eve.pivot, offset);
+        this.front[0] = -offset[0] / this.eve.distance;
+        this.front[1] = -offset[1] / this.eve.distance;
+        this.front[2] = -offset[2] / this.eve.distance;
+        vec3.cross(this.right, this.front, this.worldUp);
+        vec3.normalize(this.right, this.right);
+        vec3.cross(this.up, this.right, this.front);
+        vec3.normalize(this.up, this.up);
     }
 }
 

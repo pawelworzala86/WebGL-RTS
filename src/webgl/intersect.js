@@ -1,5 +1,42 @@
 const { mat4, vec3, vec4 } = glMatrix
 
+export function createViewRay(x, y, width, height, projection, viewMatrix) {
+    if (!Number.isFinite(x) || !Number.isFinite(y) ||
+        x < 0 || y < 0 || x >= width || y >= height) {
+        return null
+    }
+
+    const ndcX = (2 * (Math.floor(x) + 0.5)) / width - 1
+    const ndcY = (2 * (Math.floor(y) + 0.5)) / height - 1
+    const viewProjection = mat4.create()
+    mat4.multiply(viewProjection, projection, viewMatrix)
+    const inverseViewProjection = mat4.create()
+    if (!mat4.invert(inverseViewProjection, viewProjection)) return null
+
+    const near = vec4.fromValues(ndcX, ndcY, -1, 1)
+    const far = vec4.fromValues(ndcX, ndcY, 1, 1)
+    vec4.transformMat4(near, near, inverseViewProjection)
+    vec4.transformMat4(far, far, inverseViewProjection)
+    if (near[3] === 0 || far[3] === 0) return null
+
+    const origin = vec3.fromValues(
+        near[0] / near[3],
+        near[1] / near[3],
+        near[2] / near[3]
+    )
+    const farPoint = vec3.fromValues(
+        far[0] / far[3],
+        far[1] / far[3],
+        far[2] / far[3]
+    )
+    const direction = vec3.create()
+    vec3.subtract(direction, farPoint, origin)
+    const maxDistance = vec3.length(direction)
+    if (maxDistance <= 1e-8) return null
+    vec3.scale(direction, direction, 1 / maxDistance)
+    return { origin, direction, maxDistance }
+}
+
 function intersectTriangle(origin, direction, a, b, c, maxDistance) {
     const edge1 = vec3.create()
     const edge2 = vec3.create()
@@ -123,32 +160,11 @@ export class Intersect {
             throw new RangeError(`Unsupported intersection mode: ${this.mode}`)
         }
 
-        if (!Number.isFinite(x) || !Number.isFinite(y) ||
-            x < 0 || y < 0 || x >= this.width || y >= this.height) {
-            return null
-        }
-
-        const ndcX = (2 * (Math.floor(x) + 0.5)) / this.width - 1
-        const ndcY = (2 * (Math.floor(y) + 0.5)) / this.height - 1
-        const viewProjection = mat4.create()
-        mat4.multiply(viewProjection, projection, viewMatrix)
-
-        const inverseViewProjection = mat4.create()
-        if (!mat4.invert(inverseViewProjection, viewProjection)) return null
-
-        const near = vec4.fromValues(ndcX, ndcY, -1, 1)
-        const far = vec4.fromValues(ndcX, ndcY, 1, 1)
-        vec4.transformMat4(near, near, inverseViewProjection)
-        vec4.transformMat4(far, far, inverseViewProjection)
-
-        if (near[3] === 0 || far[3] === 0) return null
-        const origin = vec3.fromValues(near[0] / near[3], near[1] / near[3], near[2] / near[3])
-        const farPoint = vec3.fromValues(far[0] / far[3], far[1] / far[3], far[2] / far[3])
-        const direction = vec3.create()
-        vec3.subtract(direction, farPoint, origin)
-        const maxDistance = vec3.length(direction)
-        if (maxDistance === 0) return null
-        vec3.scale(direction, direction, 1 / maxDistance)
+        const ray = createViewRay(
+            x, y, this.width, this.height, projection, viewMatrix
+        )
+        if (!ray) return null
+        const { origin, direction, maxDistance } = ray
 
         let closestModel = null
         let closestDistance = maxDistance

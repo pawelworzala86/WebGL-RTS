@@ -82,7 +82,8 @@ function hasMovementIntent(model) {
     if (model.isPlayerControlled) {
         return Math.hypot(model.flightVelocity[0], model.flightVelocity[2]) > 1e-8
     }
-    return !model.isGathering && model.pathIndex < model.path.length
+    return !model.isGathering &&
+        (model.pathIndex < model.path.length || Boolean(model.steeringOrder))
 }
 
 function resolveMovableOverlaps(models, obstacles = []) {

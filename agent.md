@@ -12,3 +12,5 @@ Pracujesz jako starszy progrmista gier nad silnikiem WebGL RTS.
 ## Experyment
 - [x] Kiedy mam zaznaczone movableModel i kliknę TAB niech przełączy kamerę w tryb: camera.modes = 'TEST' - w tym mode kamera niech się przybliży do statku a jak się poruszy myszką i prawym wcisniętym myszki to porusza się kamera dookoła modelu. Kiedy kliknie się gdzieś lewym myszki to poleci do tego punktu na płaszczyźnie, a kamera za modelem. bedzie podpięta do niego.
 - [x] JAk jest kamera w trybie TEST to prawe kliknięcie myszki nie działa, chyba że kliknie się w cel do ataku albo surowiec do wydobycia.. w sensie że jak jest drag z prawym myszki kamery to nie leci w miejsce kiedy puszę drag. Ale jak kliknę prawym na surocu albo ataku to wykona akcję - jak nie jest w drag
+- [x] Zamień nazwę mode='TEST' na mode='EVE' i pammiętaj że nazstępny punkt dotyczy tej kamery tylko
+- [x] Wykonaj zadania z "camera.md" i je oznacz po wykonaniu

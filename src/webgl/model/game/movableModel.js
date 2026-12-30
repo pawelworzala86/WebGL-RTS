@@ -230,6 +230,7 @@ export class MovableModel extends ModelGLTF{
         this.gun = null
         this.attackTarget = null
         this.attackRange = 0
+        this.steeringOrder = null
     }
 
     static async create(gl,defines = {},legacyScale = this.modelScale){
@@ -284,6 +285,7 @@ export class MovableModel extends ModelGLTF{
     }
 
     setPath(path){
+        this.steeringOrder = null
         this.avoidanceAngle = 0
         this.avoidanceClearTime = 0
         this.attackTarget = null
@@ -306,6 +308,71 @@ export class MovableModel extends ModelGLTF{
         this.attackRange = range
     }
 
+    setSteeringOrder(mode, target, range = 0) {
+        const supportedModes = ['ORBIT', 'APPROACH', 'KEEP_RANGE']
+        if (!supportedModes.includes(mode)) {
+            throw new RangeError(`Unsupported steering order: ${mode}`)
+        }
+        if (!target?.position) throw new TypeError('Steering target must have a position')
+        if (!Number.isFinite(range) || range < 0) {
+            throw new RangeError('Steering range must be a non-negative finite number')
+        }
+        this.setPath([])
+        this.steeringOrder = {
+            mode,
+            target,
+            range: range || Math.max(
+                1.5,
+                getCollisionRadius(this) + getCollisionRadius(target) + 0.5
+            ),
+        }
+    }
+
+    clearSteeringOrder() {
+        this.steeringOrder = null
+    }
+
+    getSteeringDestination(position) {
+        const order = this.steeringOrder
+        if (!order?.target?.position) return null
+
+        const target = order.target.position
+        const offsetX = position[0] - target[0]
+        const offsetY = position[1] - target[1]
+        const offsetZ = position[2] - target[2]
+        const distance = Math.hypot(offsetX, offsetY, offsetZ)
+        const direction = distance > 1e-8
+            ? [offsetX / distance, offsetY / distance, offsetZ / distance]
+            : [1, 0, 0]
+        const range = order.range
+        const tolerance = Math.max(0.15, range * 0.04)
+
+        if (order.mode === 'ORBIT') {
+            const step = Math.min(0.25, Math.max(0.05, range * 0.03))
+            const tangent = [-direction[2], 0, direction[0]]
+            const tangentLength = Math.hypot(...tangent)
+            if (tangentLength < 1e-8) return [
+                target[0] + range, target[1], target[2]
+            ]
+            const correction = (range - distance) * 0.5
+            return [
+                position[0] + tangent[0] / tangentLength * step + direction[0] * correction,
+                position[1] + direction[1] * correction,
+                position[2] + tangent[2] / tangentLength * step + direction[2] * correction,
+            ]
+        }
+
+        const desiredDelta = distance - range
+        if (Math.abs(desiredDelta) <= tolerance) return null
+        const destinationDistance = distance - desiredDelta
+        if (order.mode === 'APPROACH' && desiredDelta < 0) return null
+        return [
+            target[0] + direction[0] * destinationDistance,
+            target[1] + direction[1] * destinationDistance,
+            target[2] + direction[2] * destinationDistance,
+        ]
+    }
+
     faceTarget(target, obstacles = []){
         const directionX = target.position[0] - this.position[0]
         const directionZ = target.position[2] - this.position[2]
@@ -323,6 +390,7 @@ export class MovableModel extends ModelGLTF{
     }
 
     setShuttlePaths(paths, resourceModel, stationIndex, targets = [resourceModel]){
+        this.steeringOrder = null
         this.avoidanceAngle = 0
         this.avoidanceClearTime = 0
         this.attackTarget = null
@@ -533,11 +601,13 @@ export class MovableModel extends ModelGLTF{
         const velocity = [0, 0]
         let velocityY = 0
         const target = this.path[this.pathIndex]
-        const destination = this.path[this.path.length - 1]
+        const steeringDestination = this.getSteeringDestination(position)
+        const destination = steeringDestination ||
+            this.path[this.path.length - 1]
         if (this.isPlayerControlled) {
             velocity[0] = this.flightVelocity[0]
             velocity[1] = this.flightVelocity[2]
-        } else if (target && !this.isGathering) {
+        } else if ((target || this.steeringOrder) && !this.isGathering) {
             velocity[0] = this.movementVelocity[0]
             velocity[1] = this.movementVelocity[1]
             velocityY = this.verticalMovementVelocity || 0
@@ -562,7 +632,11 @@ export class MovableModel extends ModelGLTF{
     getMovementPlan(deltaTime, states, state, obstacles = []){
         if (this.isPlayerControlled) return null
         if (this.isGathering) return null
-        if (this.pathIndex >= this.path.length || deltaTime <= 0) return null
+        if (deltaTime <= 0) return null
+        const steeringDestination = this.getSteeringDestination(state.position)
+        const path = steeringDestination ? [steeringDestination] : this.path
+        const pathIndex = steeringDestination ? 0 : this.pathIndex
+        if (!steeringDestination && pathIndex >= path.length) return null
         for (const other of states) {
             if (other.model === this) continue
             const relativeX = other.position[0] - state.position[0]
@@ -574,7 +648,7 @@ export class MovableModel extends ModelGLTF{
                 state.distanceToDestination < stopDistance &&
                 other.distanceToDestination < stopDistance
             const otherDestination = other.destination || other.position
-            const destination = this.path[this.path.length - 1]
+            const destination = path[path.length - 1]
             const destinationsOverlap = Math.hypot(
                 destination[0] - otherDestination[0],
                 destination[2] - otherDestination[2]
@@ -592,12 +666,13 @@ export class MovableModel extends ModelGLTF{
                     other.model, otherDestination, otherDestination)) continue
                 return {
                     position: [...state.position],
-                    stop: Boolean(other.destination) || otherReachedDestination,
+                    stop: !steeringDestination &&
+                        (Boolean(other.destination) || otherReachedDestination),
                 }
             }
         }
 
-        if (this.pathIndex < this.path.length - 1) {
+        if (!steeringDestination && pathIndex < path.length - 1) {
             const movingObstacles = states
                 .filter((other) => other.model !== this)
                 .map((other) => other.model)
@@ -613,7 +688,7 @@ export class MovableModel extends ModelGLTF{
             }
         }
 
-        const target = this.path[this.pathIndex]
+        const target = path[pathIndex]
         const directionX = target[0] - state.position[0]
         const directionY = target[1] - state.position[1]
         const directionZ = target[2] - state.position[2]
@@ -671,6 +746,7 @@ export class MovableModel extends ModelGLTF{
                     state.position[2] + movementZ * step,
                 ],
             reachedTarget,
+            steering: Boolean(steeringDestination),
             rotationY,
             targetRoll: Math.max(-0.4, Math.min(0.4, -rotationDifference * 0.35)),
         }
@@ -718,7 +794,7 @@ export class MovableModel extends ModelGLTF{
                 (plan.position[1] - this.position[1]) / deltaTime
         }
         vec3.copy(this.position, plan.position)
-        if (!plan.reachedTarget) return
+        if (!plan.reachedTarget || plan.steering) return
 
         this.pathIndex++
         if (this.pathIndex >= this.path.length) {

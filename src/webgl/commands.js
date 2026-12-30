@@ -194,24 +194,53 @@ export default function installCommands({
     }
 
     canvas.addEventListener('click', (event) => {
-        if (camera.mode !== 'TEST' || !camera.followTarget) return
+        if (camera.mode !== 'EVE' || !camera.followTarget) return
 
         const [pixelX, pixelY] = getCanvasPixel(event)
+        if (typeof intersect.get === 'function' && projection) {
+            const hit = intersect.get(
+                pixelX,
+                pixelY,
+                projection,
+                camera.getViewMatrix(),
+                intersect.models.filter(isModelVisible)
+            )
+            if (hit && hit.model !== camera.followTarget) {
+                camera.focusTarget(hit.model)
+                return
+            }
+        }
         const point = getGroundPoint(pixelX, pixelY)
         if (!point) return
 
         const model = camera.followTarget
+        camera.clearFocus()
         model.setPath([vec3.fromValues(point[0], model.position[1], point[2])])
     })
 
     canvas.addEventListener('contextmenu', (event) => {
         event.preventDefault()
-        if (camera.mode === 'TEST' && event.cameraWasDragged) return
+        if (camera.mode === 'EVE' && event.cameraWasDragged) return
         const selectedModels = getSelectedModels()
 
         const [pixelX, pixelY] = getCanvasPixel(event)
         const hit = intersect.get(pixelX, pixelY, projection, camera.getViewMatrix(),
             intersect.models.filter(isModelVisible))
+        if (camera.mode === 'EVE' && hit && camera.steeringMode &&
+            camera.followTarget?.setSteeringOrder) {
+            const range = Math.max(
+                2,
+                camera.followTarget.collisionRadius + (hit.model.collisionRadius || 0) + 2
+            )
+            camera.followTarget.setSteeringOrder(
+                camera.steeringMode,
+                hit.model,
+                range
+            )
+            camera.steeringMode = null
+            camera.focusTarget(hit.model)
+            return
+        }
         if (hit && typeof hit.model.group === 'string' &&
             hit.model.group !== playerGroup &&
             hit.model.damageable !== false &&
@@ -225,7 +254,7 @@ export default function installCommands({
             return
         }
 
-        if (camera.mode === 'TEST') return
+        if (camera.mode === 'EVE') return
         if (selectedModels.length === 0) return
         const point = getGroundPoint(pixelX, pixelY)
         if (!point) return

@@ -4,8 +4,9 @@ import { getStaticObstacles } from './collision.js'
 export class Controls{
     constructor(canvas, camera, getSelectedModels, getModels, floorY = null){
         let isRotating = false;
-        let rightButtonStart = null;
-        let rightButtonDragged = false;
+        let pointerStart = null;
+        let pointerDragged = false;
+        let suppressNextClick = false;
         this.camera = camera;
         this.getSelectedModels = getSelectedModels;
         this.getModels = getModels;
@@ -21,7 +22,7 @@ export class Controls{
             if (e.code === 'Tab') {
                 e.preventDefault();
                 if (!e.repeat) {
-                    if (['TPP', 'TEST'].includes(this.camera.mode)) {
+                    if (['TPP', 'EVE'].includes(this.camera.mode)) {
                         if (this.camera.mode === 'TPP' && this.controlledModel) {
                             this.controlledModel.setPlayerControlled(false);
                         }
@@ -33,9 +34,9 @@ export class Controls{
                             selectedModels[0] instanceof MovableModel
                             ? selectedModels[0]
                             : null
-                        if (model && this.camera.modes.includes('TEST')) {
+                        if (model && this.camera.modes.includes('EVE')) {
                             this.controlledModel = model
-                            this.camera.follow(model, 'TEST')
+                            this.camera.follow(model, 'EVE')
                         } else if (model && this.camera.modes.includes('TPP')) {
                             this.controlledModel = model
                             model.setPlayerControlled(true)
@@ -51,6 +52,23 @@ export class Controls{
                 return;
             }
 
+            if (this.camera.mode === 'EVE' && ['Space', 'KeyX'].includes(e.code)) {
+                e.preventDefault();
+                this.controlledModel?.setPath([]);
+                this.controlledModel?.clearSteeringOrder?.();
+                return;
+            }
+
+            if (this.camera.mode === 'EVE' && ['Digit1', 'Digit2', 'Digit3'].includes(e.code)) {
+                e.preventDefault();
+                this.camera.steeringMode = {
+                    Digit1: 'ORBIT',
+                    Digit2: 'APPROACH',
+                    Digit3: 'KEEP_RANGE',
+                }[e.code];
+                return;
+            }
+
             if (this.movementKeys.has(e.code)) {
                 e.preventDefault();
                 this.keys.add(e.code);
@@ -58,42 +76,57 @@ export class Controls{
         });
         
         window.addEventListener('keyup', (e) => this.keys.delete(e.code));
-        window.addEventListener('blur', () => this.keys.clear());
+        const resetDragging = () => {
+            isRotating = false;
+            pointerStart = null;
+            pointerDragged = false;
+            this.keys.clear();
+        };
+        window.addEventListener('blur', resetDragging);
         
         // Myszy - Obrót (Prawy przycisk myszy)
         canvas.addEventListener('mousedown', (e) => {
+            if (e.button === 0 || e.button === 2) {
+                pointerStart = { button: e.button, x: e.clientX, y: e.clientY };
+                pointerDragged = false;
+            }
             if (e.button === 2) {
                 isRotating = true;
-                rightButtonStart = [e.clientX, e.clientY];
-                rightButtonDragged = false;
             }
         });
         
         canvas.addEventListener('mouseup', (e) => {
             if (e.button === 2) {
                 isRotating = false;
-                if (rightButtonStart &&
-                    Math.hypot(
-                        e.clientX - rightButtonStart[0],
-                        e.clientY - rightButtonStart[1]
-                    ) >= 4) {
-                    rightButtonDragged = true;
-                }
             }
+            if (pointerStart && pointerStart.button === e.button &&
+                Math.hypot(e.clientX - pointerStart.x, e.clientY - pointerStart.y) >= 4) {
+                pointerDragged = true;
+            }
+            suppressNextClick = pointerDragged;
+        });
+
+        window.addEventListener('mouseup', (e) => {
+            if (!pointerStart || pointerStart.button !== e.button) return;
+            if (Math.hypot(e.clientX - pointerStart.x, e.clientY - pointerStart.y) >= 4) {
+                pointerDragged = true;
+            }
+            suppressNextClick = pointerDragged;
+            isRotating = false;
         });
         
         canvas.addEventListener('mousemove', (e) => {
             if (this.camera.mode === 'TPP') {
                 this.controlledModel.turnPlayer(e.movementX, e.movementY, this.getFlightObstacles())
             } else if (isRotating) {
-                if (rightButtonStart &&
+                if (pointerStart &&
                     Math.hypot(
-                        e.clientX - rightButtonStart[0],
-                        e.clientY - rightButtonStart[1]
+                        e.clientX - pointerStart.x,
+                        e.clientY - pointerStart.y
                     ) >= 4) {
-                    rightButtonDragged = true;
+                    pointerDragged = true;
                 }
-                this.camera.processMouseOrbit(e.movementX, -e.movementY);
+                if (pointerDragged) this.camera.processMouseOrbit(e.movementX, -e.movementY);
             }
         });
         
@@ -105,9 +138,21 @@ export class Controls{
         // Blokada menu kontekstowego po kliknięciu prawym klawiszem
         canvas.addEventListener('contextmenu', (e) => {
             e.preventDefault();
-            e.cameraWasDragged = rightButtonDragged;
-            rightButtonStart = null;
-            rightButtonDragged = false;
+            e.cameraWasDragged = pointerDragged;
+            pointerStart = null;
+            pointerDragged = false;
+        });
+
+        canvas.addEventListener('click', (event) => {
+            if (!suppressNextClick) return;
+            event.preventDefault();
+            event.stopImmediatePropagation?.();
+            suppressNextClick = false;
+        });
+
+        canvas.addEventListener('pointercancel', () => {
+            resetDragging();
+            suppressNextClick = false;
         });
     }
     getFlightObstacles() {
@@ -121,7 +166,7 @@ export class Controls{
     }
 
     processInput(dt) {
-        if (this.camera.mode === 'TEST') return;
+        if (this.camera.mode === 'EVE') return;
         if (this.camera.mode === 'TPP') {
             this.controlledModel.updatePlayerFlight({
                 forward: Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS')),

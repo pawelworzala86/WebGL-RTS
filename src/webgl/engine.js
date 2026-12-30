@@ -439,7 +439,7 @@ class Engine {
             centerModel.position,
             'RTS'
         )
-        camera.modes = ['RTS', 'TEST']
+        camera.modes = ['RTS', 'EVE']
         const fog = new FogOfWar(bounds, player.name)
         const fogTexture = gl.createTexture()
         gl.activeTexture(gl.TEXTURE0)
@@ -535,6 +535,7 @@ class Engine {
             const modelIndex = engine.models.indexOf(model)
             if (modelIndex === -1) return
 
+            if (camera.eve.target === model) camera.clearFocus()
             if (engine.activeBuilding === model) engine.setBuilding(null)
             if (model instanceof MovableModel) {
                 model.setPath([])
