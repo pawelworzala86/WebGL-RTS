@@ -122,17 +122,13 @@ export class BotAI extends Player {
             )[0] || null
     }
 
-    dispatchMiningShips(time, worldModels, pathFinding) {
+    dispatchMiningShips(time, worldModels) {
         const miners = this.ships.filter((ship) =>
             ship.defines?.gather === true &&
             worldModels.includes(ship) &&
             !ship.shuttlePaths
         )
         if (miners.length === 0) return
-        if (!pathFinding) {
-            throw new TypeError('BotAI requires pathfinding to dispatch mining ships.')
-        }
-
         const center = worldModels.find((model) =>
             model instanceof CenterModel && model.group === this.group
         )
@@ -175,8 +171,6 @@ export class BotAI extends Player {
                 const point = path[path.length - 1]
                 return [point[0], point[1], point[2]]
             })
-        const obstacles = getStaticObstacles(worldModels)
-
         for (let index = 0; index < miners.length; index++) {
             const ship = miners[index]
             if (time < (this.nextMiningAttemptByShip.get(ship) || 0)) continue
@@ -195,8 +189,6 @@ export class BotAI extends Player {
                 ship,
                 resource,
                 center,
-                pathFinding,
-                obstacles,
                 {
                     reservedStations,
                     reservedResourcePoints,
@@ -320,7 +312,12 @@ export class BotAI extends Player {
         for (let z = minZ; z <= maxZ; z++) zs.add(center.position[2] + z * spacing)
         for (const x of xs) {
             for (const z of zs) {
-                points.push([x, center.position[1], z])
+                const outsideCollisionBox =
+                    x < center.position[0] + center.bbox.min[0] - 1 ||
+                    x > center.position[0] + center.bbox.max[0] + 1 ||
+                    z < center.position[2] + center.bbox.min[2] - 1 ||
+                    z > center.position[2] + center.bbox.max[2] + 1
+                if (outsideCollisionBox) points.push([x, center.position[1], z])
             }
         }
         points.sort((first, second) =>
@@ -336,8 +333,8 @@ export class BotAI extends Player {
         return points
     }
 
-    update(time, worldModels, pathFinding, buildUnit, mapBounds) {
-        this.dispatchMiningShips(time, worldModels, pathFinding)
+    update(time, worldModels, buildUnit, mapBounds) {
+        this.dispatchMiningShips(time, worldModels)
         this.recordEnemySightings(time, worldModels)
 
         if (time >= this.retaliationUntil ||
@@ -409,9 +406,6 @@ export class BotAI extends Player {
                     }
                     if (order?.type === 'patrol' && ship.path.length > 0) continue
                     if (time < (this.nextPatrolAttemptByShip.get(ship) || 0)) continue
-                    if (!pathFinding) {
-                        throw new TypeError('BotAI requires pathfinding to patrol.')
-                    }
                     this.nextPatrolAttemptByShip.set(ship, time + 1000)
                     const shipIndex = battleShips.indexOf(ship)
                     const points = this.getPatrolPoints(center, mapBounds).filter((point) => {
@@ -425,16 +419,11 @@ export class BotAI extends Player {
                         return sector === shipIndex
                     })
                     let index = this.patrolIndexByShip.get(ship) ?? 0
-                    const obstacles = getStaticObstacles(worldModels)
                     let assigned = false
                     for (let attempt = 0; attempt < Math.min(points.length, 8); attempt++) {
                         const destination = points[index % points.length]
                         index++
-                        const path = pathFinding.findPath(
-                            ship.position, destination, obstacles, ship
-                        )
-                        if (!path) continue
-                        ship.setPath(path.map(([x, z]) => [x, ship.position[1], z]))
+                        ship.setPath([destination])
                         this.attackOrdersByShip.set(ship, { type: 'patrol', position: destination })
                         this.patrolPathWarnings.delete(ship)
                         assigned = true
@@ -465,21 +454,7 @@ export class BotAI extends Player {
                     if (attackPathsPlanned >= 1) continue
                     if (time < (this.nextAttackAttemptByShip.get(ship) || 0)) continue
                     this.nextAttackAttemptByShip.set(ship, time + 1000)
-                    if (!pathFinding) {
-                        throw new TypeError('BotAI requires pathfinding to dispatch attack ships.')
-                    }
-                    const path = pathFinding.findPath(
-                        ship.position,
-                        destination,
-                        getStaticObstacles(worldModels),
-                        ship
-                    )
-                    if (!path) {
-                        console.warn(`Bot "${this.group}" cannot create an attack path.`)
-                        this.attackOrdersByShip.delete(ship)
-                        continue
-                    }
-                    ship.setPath(path.map(([x, z]) => [x, ship.position[1], z]))
+                    ship.setPath([destination])
                     this.attackOrdersByShip.set(ship, {
                         type: 'attack',
                         target: knownEnemyLocation.target,

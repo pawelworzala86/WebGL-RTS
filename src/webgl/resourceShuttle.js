@@ -5,12 +5,10 @@ export function getApproachPoint(
     direction,
     slotOffset,
     model,
-    pathFinding,
     targetRadius = 0
 ){
     const perpendicular = [-direction[1], direction[0]]
-    const margin = model.collisionRadius + pathFinding.clearance +
-        pathFinding.cellSize / 2 + 0.08
+    const margin = model.collisionRadius + 0.38
     let distance = Infinity
 
     for (const [axis, component, lateral] of [
@@ -43,16 +41,15 @@ export function createResourceShuttle(
     model,
     resource,
     center,
-    pathFinding,
-    obstacles,
-    {
+    options = {}
+){
+    const {
         reservedStations = new Set(),
         reservedResourcePoints = [],
         reservedCenterPoints = [],
         candidateOffsets = [0],
         slotSpacing = getFormationSpacing(model),
-    } = {}
-){
+    } = options
     const directionLength = Math.hypot(
         center.position[0] - resource.position[0],
         center.position[2] - resource.position[2]
@@ -72,8 +69,7 @@ export function createResourceShuttle(
             resource,
             station.direction,
             0,
-            model,
-            pathFinding
+            model
         )
         return {
             station,
@@ -92,8 +88,7 @@ export function createResourceShuttle(
                 resource,
                 station.direction,
                 resourceOffset,
-                model,
-                pathFinding
+                model
             )
             const overlapsReservedResource = reservedResourcePoints.some((point) =>
                 Math.hypot(
@@ -108,8 +103,7 @@ export function createResourceShuttle(
                     center,
                     centerDirection,
                     slotOffset,
-                    model,
-                    pathFinding
+                    model
                 )
                 const overlapsReservedCenter = reservedCenterPoints.some((point) =>
                     Math.hypot(
@@ -119,35 +113,11 @@ export function createResourceShuttle(
                 )
                 if (overlapsReservedCenter) continue
 
-                const pathToResource = pathFinding.findPath(
-                    model.position,
-                    resourcePoint,
-                    obstacles,
-                    model
-                )
-                const pathToCenter = pathFinding.findPath(
-                    resourcePoint,
-                    centerPoint,
-                    obstacles,
-                    model
-                )
-                const pathToResourceAgain = pathFinding.findPath(
-                    centerPoint,
-                    resourcePoint,
-                    obstacles,
-                    model
-                )
-                if (!pathToResource || !pathToCenter || !pathToResourceAgain) continue
-
-                const { vec3 } = glMatrix
-                const toWorldPath = (path) => path.map(([x, z]) =>
-                    vec3.fromValues(x, model.position[1], z)
-                )
                 return {
                     shuttlePaths: [
-                        toWorldPath(pathToResource),
-                        toWorldPath(pathToCenter),
-                        toWorldPath(pathToResourceAgain),
+                        [[...resourcePoint]],
+                        [[...centerPoint]],
+                        [[...resourcePoint]],
                     ],
                     resourcePoint,
                     centerPoint,

@@ -1,4 +1,4 @@
-import MovableModel, { createPathfindingObstacle } from './model/game/movableModel.js'
+import MovableModel from './model/game/movableModel.js'
 import CenterModel from './model/game/centerModel.js'
 import { firstModelHit, getStaticObstacles } from './collision.js'
 import { sweepModels } from './collisionGeometry.js'
@@ -8,17 +8,23 @@ function assignMovementPriorities(states) {
         for (let j = i + 1; j < states.length; j++) {
             const first = states[i]
             const second = states[j]
-            if (Math.hypot(...first.velocity) < 1e-8 ||
-                Math.hypot(...second.velocity) < 1e-8) continue
+            if (Math.hypot(...first.velocity, first.velocityY) < 1e-8 ||
+                Math.hypot(...second.velocity, second.velocityY) < 1e-8) continue
             const dx = first.position[0] - second.position[0]
+            const dy = first.position[1] - second.position[1]
             const dz = first.position[2] - second.position[2]
             const sweepRange = first.sweepRadius + second.sweepRadius +
-                Math.hypot(...first.velocity) + Math.hypot(...second.velocity)
-            if (dx * dx + dz * dz > sweepRange * sweepRange) continue
+                Math.hypot(...first.velocity, first.velocityY) +
+                Math.hypot(...second.velocity, second.velocityY)
+            if (dx * dx + dy * dy + dz * dz > sweepRange * sweepRange) continue
             const hit = sweepModels(first.model, first.position,
-                [first.position[0] + first.velocity[0], first.position[1], first.position[2] + first.velocity[1]],
+                [first.position[0] + first.velocity[0],
+                    first.position[1] + first.velocityY,
+                    first.position[2] + first.velocity[1]],
                 second.model, second.position,
-                [second.position[0] + second.velocity[0], second.position[1], second.position[2] + second.velocity[1]]
+                [second.position[0] + second.velocity[0],
+                    second.position[1] + second.velocityY,
+                    second.position[2] + second.velocity[1]]
             )
             if (hit && hit.time > 0) {
                 second.yielding = true
@@ -36,6 +42,7 @@ function resolveMovementCollisions(states, plans) {
     const stop = (index) => {
         if (!plans[index]) return false
         const moved = plans[index].position[0] !== states[index].position[0] ||
+            plans[index].position[1] !== states[index].position[1] ||
             plans[index].position[2] !== states[index].position[2]
         plans[index].position = [...states[index].position]
         plans[index].reachedTarget = false
@@ -78,7 +85,7 @@ function hasMovementIntent(model) {
     return !model.isGathering && model.pathIndex < model.path.length
 }
 
-function resolveMovableOverlaps(models) {
+function resolveMovableOverlaps(models, obstacles = []) {
     const recovering = new Set()
     const maxIterations = Math.min(models.length, 8)
     for (let iteration = 0; iteration < maxIterations; iteration++) {
@@ -103,16 +110,31 @@ function resolveMovableOverlaps(models) {
                     : secondHasIntent && !firstHasIntent ? 0
                         : 0.5
                 const correction = separation - distance
-                first.position[0] -= directionX * correction * firstShare
-                first.position[2] -= directionZ * correction * firstShare
-                second.position[0] += directionX * correction * (1 - firstShare)
-                second.position[2] += directionZ * correction * (1 - firstShare)
+                const firstPosition = [
+                    first.position[0] - directionX * correction * firstShare,
+                    first.position[1],
+                    first.position[2] - directionZ * correction * firstShare,
+                ]
+                const secondPosition = [
+                    second.position[0] + directionX * correction * (1 - firstShare),
+                    second.position[1],
+                    second.position[2] + directionZ * correction * (1 - firstShare),
+                ]
+                const firstClear = !firstModelHit(first, first.position, firstPosition, obstacles)
+                const secondClear = !firstModelHit(second, second.position, secondPosition, obstacles)
+                if (firstClear) {
+                    first.position[0] = firstPosition[0]
+                    first.position[2] = firstPosition[2]
+                }
+                if (secondClear) {
+                    second.position[0] = secondPosition[0]
+                    second.position[2] = secondPosition[2]
+                }
                 for (const model of [first, second]) {
                     model.movementVelocity[0] = 0
                     model.movementVelocity[1] = 0
                     model.avoidanceAngle = 0
                     model.avoidanceClearTime = 0
-                    model.trafficWaitTime = 0
                     recovering.add(model)
                 }
                 changed = true
@@ -123,133 +145,20 @@ function resolveMovableOverlaps(models) {
     return recovering
 }
 
-function replacePath(model, path, destination) {
-    model.path = path.map(([x, z]) => [x, destination[1], z])
-    model.pathIndex = 0
-    if (model.shuttlePaths) model.shuttlePaths[model.shuttleLegIndex] = model.path
-}
-
-function updateBlockedPath(model, obstacles, movableModels, pathFinding, deltaTime) {
-    if (model.isPlayerControlled || model.isGathering ||
-        model.pathIndex >= model.path.length) return
-
-    let start = model.position
-    let blocked = false
-    for (let index = model.pathIndex; index < model.path.length; index++) {
-        const point = model.path[index]
-        const end = point
-        if (firstModelHit(model, start, end, obstacles)) {
-            blocked = true
-            break
-        }
-        start = end
-    }
-    if (!blocked) {
-        model.pathRetryTime = 0
-        model.pathBlockedWarning = false
-        return
-    }
-
-    model.pathRetryTime -= deltaTime
-    if (model.pathRetryTime > 0) return
-    model.pathRetryTime = 0.5
-    const destination = model.path[model.path.length - 1]
-    const path = pathFinding.findPath(
-        model.position, destination,
-        [...obstacles, ...movableModels.filter((other) => other !== model)],
-        model
-    )
-    if (!path) {
-        if (!model.pathBlockedWarning) {
-            console.warn('Cannot replan a movable model path around static obstacles.')
-            model.pathBlockedWarning = true
-        }
-        return
-    }
-    replacePath(model, path, destination)
-    model.pathBlockedWarning = false
-}
-
-function updateTrafficPath(model, movableModels, obstacles, pathFinding, deltaTime) {
-    if (model.isPlayerControlled || model.isGathering ||
-        model.pathIndex >= model.path.length) {
-        model.trafficProgressPath = null
-        return
-    }
-
-    let remaining = 0
-    let previous = model.position
-    for (let index = model.pathIndex; index < model.path.length; index++) {
-        const point = model.path[index]
-        remaining += Math.hypot(point[0] - previous[0], point[2] - previous[2])
-        previous = point
-    }
-    if (model.trafficProgressPath !== model.path) {
-        model.trafficProgressPath = model.path
-        model.trafficBestDistance = remaining
-        model.trafficWaitTime = 0
-    } else if (model.trafficBestDistance - remaining >= 0.15) {
-        model.trafficBestDistance = remaining
-        model.trafficWaitTime = 0
-    } else {
-        model.trafficWaitTime += deltaTime
-    }
-    if (model.trafficWaitTime < 2) return
-    model.trafficWaitTime = 0
-
-    const nearbyModels = movableModels.filter((other) =>
-        other !== model && Math.hypot(
-            other.position[0] - model.position[0],
-            other.position[2] - model.position[2]
-        ) <= model.speed * 2 + model.collisionRadius + other.collisionRadius
-    )
-    if (nearbyModels.length === 0) return
-    const destination = model.path[model.path.length - 1]
-    const path = pathFinding.findPath(
-        model.position,
-        destination,
-        [...obstacles, ...nearbyModels.map(createPathfindingObstacle)],
-        model
-    )
-    if (path) replacePath(model, path, destination)
-}
-
 export default function updateMovements(
     models,
     deltaTime,
     centerModel,
     rootStats,
-    botAIsByGroup,
-    pathFinding,
-    pathFindingRefresh = 200
+    botAIsByGroup
 ) {
-    if (!Number.isFinite(pathFindingRefresh) || pathFindingRefresh <= 0) {
-        throw new RangeError('Pathfinding refresh must be greater than zero')
-    }
-
-    const pathFindingRefreshSeconds = pathFindingRefresh / 1000
     const movableModels = models.filter((model) => model instanceof MovableModel)
     const obstacles = getStaticObstacles(models)
-    const recoveringModels = resolveMovableOverlaps(movableModels)
-    for (const [index, model] of movableModels.entries()) {
+    resolveMovableOverlaps(movableModels, obstacles)
+    for (const model of movableModels) {
         if (model.shuttleTargets?.some((target) => !models.includes(target))) {
             model.setPath([])
         }
-        if (recoveringModels.has(model)) continue
-        const previousElapsed = model.pathFindingRefreshElapsed
-        const initialElapsed = index === 0
-            ? pathFindingRefreshSeconds
-            : index / Math.max(1, movableModels.length) * pathFindingRefreshSeconds
-        const elapsed = (previousElapsed ?? initialElapsed) + deltaTime
-        if (elapsed < pathFindingRefreshSeconds) {
-            model.pathFindingRefreshElapsed = elapsed
-            continue
-        }
-
-        model.pathFindingRefreshElapsed = elapsed % pathFindingRefreshSeconds
-        const pathCheckDeltaTime = elapsed
-        updateBlockedPath(model, obstacles, movableModels, pathFinding, pathCheckDeltaTime)
-        updateTrafficPath(model, movableModels, obstacles, pathFinding, pathCheckDeltaTime)
     }
     const movementStates = movableModels.map((model, index) =>
         model.getMovementState(index)
@@ -269,6 +178,7 @@ export default function updateMovements(
         if (hit) {
             const fraction = Math.max(0, hit.time - 1e-6)
             plan.position[0] = state.position[0] + (plan.position[0] - state.position[0]) * fraction
+            plan.position[1] = state.position[1] + (plan.position[1] - state.position[1]) * fraction
             plan.position[2] = state.position[2] + (plan.position[2] - state.position[2]) * fraction
             plan.reachedTarget = false
         }
@@ -316,4 +226,5 @@ export default function updateMovements(
             deliveryCenter.receiveResources(resources, recipientStats)
         }
     }
+    resolveMovableOverlaps(movableModels, obstacles)
 }

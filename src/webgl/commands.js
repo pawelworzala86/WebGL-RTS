@@ -1,9 +1,6 @@
 import CenterModel from './model/game/centerModel.js'
-import MovableModel, {
-    createPathfindingObstacle,
-} from './model/game/movableModel.js'
+import MovableModel from './model/game/movableModel.js'
 import ResourceModel from './model/game/resourceModel.js'
-import { getStaticObstacles } from './collision.js'
 import { getFormationSpacing } from './collisionGeometry.js'
 import {
     createResourceShuttle,
@@ -18,26 +15,12 @@ export default function installCommands({
     intersect,
     projection,
     camera,
-    pathFinding,
     getCanvasPixel,
     getGroundPoint,
     playerGroup = 'player',
     isModelVisible = () => true,
 }) {
     const { vec3 } = glMatrix
-
-    function getPathfindingObstacles(model, excludedModel = null) {
-        const selectedModels = getSelectedModels()
-        const movingObstacles = models
-            .filter((other) => other instanceof MovableModel &&
-                other !== model && other !== excludedModel &&
-                !selectedModels.includes(other))
-            .map(createPathfindingObstacle)
-        return [
-            ...getStaticObstacles(models),
-            ...movingObstacles,
-        ]
-    }
 
     function sendSelectedModelsToResource(resource) {
         const selectedModels = getSelectedModels().filter(
@@ -91,7 +74,6 @@ export default function installCommands({
         for (let index = 0; index < selectedModels.length; index++) {
             const model = selectedModels[index]
             const slotOffset = (index - (selectedModels.length - 1) / 2) * slotSpacing
-            const obstacles = getStaticObstacles(models)
             const candidateOffsets = [slotOffset]
             for (let offsetStep = 1; offsetStep <= selectedModels.length; offsetStep++) {
                 candidateOffsets.push(
@@ -104,8 +86,6 @@ export default function installCommands({
                 model,
                 resource,
                 center,
-                pathFinding,
-                obstacles,
                 {
                     reservedStations: reservedResourceStations,
                     reservedResourcePoints,
@@ -181,7 +161,6 @@ export default function installCommands({
                     direction,
                     slotOffset,
                     model,
-                    pathFinding,
                     target.collisionRadius
                 )
                 if (reservedPoints.some((point) =>
@@ -191,15 +170,8 @@ export default function installCommands({
                     ) < slotSpacing
                 )) continue
 
-                const candidatePath = pathFinding.findPath(
-                    model.position,
-                    candidatePoint,
-                    getPathfindingObstacles(model, target),
-                    model
-                )
-                if (!candidatePath) continue
                 attackPoint = candidatePoint
-                path = candidatePath
+                path = [[...candidatePoint]]
                 break
             }
 
@@ -256,8 +228,8 @@ export default function installCommands({
             (Math.floor(index / columns) - (rows - 1) / 2) * spacing,
         ])
 
-        let paths = null
-        for (let rotation = 0; rotation < 4 && !paths; rotation++) {
+        const paths = []
+        for (let rotation = 0; rotation < 4 && paths.length === 0; rotation++) {
             const angle = rotation * Math.PI / 4
             const destinations = offsets.map(([x, z], index) => {
                 const model = selectedModels[index]
@@ -267,32 +239,11 @@ export default function installCommands({
                     point[2] + x * Math.sin(angle) + z * Math.cos(angle)
                 )
             })
-            const candidatePaths = selectedModels.map((model, index) =>
-                pathFinding.findPath(
-                    model.position,
-                    destinations[index],
-                    getPathfindingObstacles(model),
-                    model
-                )
-            )
-            if (candidatePaths.every((path) => path !== null)) {
-                paths = candidatePaths
-            }
+            paths.push(...destinations.map((destination) => [[...destination]]))
         }
 
         for (let i = 0; i < selectedModels.length; i++) {
-            const path = paths
-                ? paths[i]
-                : pathFinding.findPath(
-                    selectedModels[i].position,
-                    point,
-                    getPathfindingObstacles(selectedModels[i]),
-                    selectedModels[i]
-                )
-            if (!path) console.warn('Cannot create a path for a selected movable model.')
-            selectedModels[i].setPath(path ? path.map(([x, z]) =>
-                vec3.fromValues(x, selectedModels[i].position[1], z)
-            ) : [])
+            selectedModels[i].setPath(paths[i])
         }
     })
 }

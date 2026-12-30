@@ -11,7 +11,6 @@ import RenderBuffer from './renderBuffer.js'
 import Camera from './camera.js'
 import Intersect from './intersect.js'
 import Controls from './controls.js'
-import PathFinding from './pathFinding.js'
 import createSelection from './selection.js'
 import installCommands from './commands.js'
 import updateMovements from './movement.js'
@@ -33,7 +32,6 @@ import createGameGui from './gui.js'
 
 const { mat4 } = glMatrix
 const AI_REFRESH = 200
-const PATH_FINDING_REFRESH = 200
 
 export function createStartingLayout(bounds, playerCount, random = Math.random) {
     const [minX, minZ, maxX, maxZ] = bounds
@@ -435,7 +433,6 @@ class Engine {
 
 
 
-        const pathFinding = new PathFinding()
         const renderBuffer = new RenderBuffer(gl, canvas.width, canvas.height)
         const camera = new Camera(
             [centerModel.position[0], 10, centerModel.position[2] + 10],
@@ -505,7 +502,6 @@ class Engine {
             intersect,
             projection,
             camera,
-            pathFinding,
             getCanvasPixel: selection.getCanvasPixel,
             getGroundPoint: selection.getGroundPoint,
             playerGroup: player.name,
@@ -623,9 +619,7 @@ class Engine {
                 deltaTime,
                 centerModel,
                 rootStats,
-                botAIsByGroup,
-                pathFinding,
-                PATH_FINDING_REFRESH
+                botAIsByGroup
             )
             camera.updateFollow(deltaTime)
             //terrain.updateLOD(camera.position)
@@ -675,7 +669,6 @@ class Engine {
                     for (const shot of botAI.update(
                         time,
                         engine.models,
-                        pathFinding,
                         (type, group) => buildUnit(type, group),
                         [[ground.bbox.min[0], ground.bbox.max[0]], [ground.bbox.min[2], ground.bbox.max[2]]]
                     )) {

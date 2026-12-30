@@ -12,7 +12,6 @@ const {
     getCollisionBounds,
     sweepModels,
 } = await import('../src/webgl/collisionGeometry.js')
-const { default: PathFinding } = await import('../src/webgl/pathFinding.js')
 const { default: ModelGLTF } = await import('../src/webgl/model/modelGLTF.js')
 const { default: ModelJSON } = await import('../src/webgl/model/modelJSON.js')
 const { default: PanelModel } = await import('../src/webgl/model/panelModel.js')
@@ -292,37 +291,15 @@ test('collision bounds follow in-place matrix changes', () => {
     assert.ok(Math.abs(bounds.max[0] - (-2 + radius)) < 1e-6)
 })
 
-test('stationary containment and pathfinding through a gap use collision geometry', () => {
+test('stationary containment and line sweeps through a gap use collision geometry', () => {
     const ship = model(box(0.2, 0.2, 0.2), [-3, 0, 0])
     const enclosing = model(box(1, 1, 1))
     assert.ok(sweepModels(ship, [0, 0, 0], [0, 0, 0], enclosing))
     assert.equal(sweepModels(ship, [0, 0, 0], [3, 0, 0], enclosing), null)
     const upper = model(box(1, 1, 0.3), [0, 0, 0.6])
     const lower = model(box(1, 1, 0.3), [0, 0, -0.6])
-    const path = new PathFinding().findPath(ship.position, [3, 0, 0], [upper, lower], ship)
-    assert.deepEqual(path, [[3, 0]])
-})
-
-test('pathfinding routes around 100 collision models', () => {
-    const ship = model(box(0.2, 0.2, 0.2), [-8, 0, 0])
-    const barrierGeometry = box(0.15, 0.3, 0.08)
-    const obstacles = Array.from({ length: 100 }, (_, index) =>
-        model(barrierGeometry, [0, 0, (index - 49.5) * 0.1])
-    )
-    const started = performance.now()
-    const path = new PathFinding().findPath(ship.position, [8, 0, 0], obstacles, ship)
-
-    assert.ok(path, 'expected a route around the barrier')
-    assert.ok(performance.now() - started < 5000,
-        'expected pathfinding with 100 models to finish within 5 seconds')
-    let start = ship.position
-    for (const [x, z] of path) {
-        assert.equal(obstacles.some((obstacle) =>
-            sweepModels(ship, start, [x, 0, z], obstacle) !== null
-        ), false, 'route segment must not intersect an obstacle')
-        start = [x, 0, z]
-    }
-    assert.deepEqual(path[path.length - 1], [8, 0])
+    assert.equal(sweepModels(ship, ship.position, [3, 0, 0], upper), null)
+    assert.equal(sweepModels(ship, ship.position, [3, 0, 0], lower), null)
 })
 
 test('touching surfaces block inward motion but not separation', () => {

@@ -5,78 +5,122 @@ import Gun from '../guns/gun.js'
 
 const { mat4, vec3 } = glMatrix
 
-function getAvoidanceMovement(model, state, states, obstacles, desiredX, desiredZ, deltaTime){
-    const desiredSpeed = Math.hypot(desiredX, desiredZ)
+function getAvoidanceMovement(
+    model,
+    state,
+    states,
+    obstacles,
+    desiredX,
+    desiredY,
+    desiredZ,
+    deltaTime,
+    targetDistance
+){
+    const desiredSpeed = Math.hypot(desiredX, desiredY, desiredZ)
     if (desiredSpeed <= 1e-8) {
-        return { movementX: 0, movementZ: 0, avoidanceStrength: 0 }
+        return { movementX: 0, movementY: 0, movementZ: 0, avoidanceStrength: 0 }
     }
 
-    const desiredAngle = Math.atan2(desiredX, desiredZ)
+    const forward = [desiredX / desiredSpeed, desiredY / desiredSpeed, desiredZ / desiredSpeed]
+    const referenceUp = Math.abs(forward[1]) < 0.95 ? [0, 1, 0] : [1, 0, 0]
+    const rightLength = Math.hypot(
+        forward[2] * referenceUp[1] - forward[1] * referenceUp[2],
+        forward[0] * referenceUp[2] - forward[2] * referenceUp[0],
+        forward[1] * referenceUp[0] - forward[0] * referenceUp[1]
+    )
+    const right = [
+        (forward[2] * referenceUp[1] - forward[1] * referenceUp[2]) / rightLength,
+        (forward[0] * referenceUp[2] - forward[2] * referenceUp[0]) / rightLength,
+        (forward[1] * referenceUp[0] - forward[0] * referenceUp[1]) / rightLength,
+    ]
+    const up = [
+        right[1] * forward[2] - right[2] * forward[1],
+        right[2] * forward[0] - right[0] * forward[2],
+        right[0] * forward[1] - right[1] * forward[0],
+    ]
     const preferredSide = state.index % 2 === 0 ? -1 : 1
-    const angles = [0]
+    const offsets = [[0, 0]]
     for (const angle of [15, 30, 45, 60, 90, 120, 150, 180]) {
-        angles.push(preferredSide * angle, -preferredSide * angle)
+        offsets.push([preferredSide * angle, 0], [-preferredSide * angle, 0])
     }
-    angles.push(null)
+    for (const pitch of [15, 30, 45, 60]) {
+        offsets.push(
+            [0, pitch], [0, -pitch],
+            [preferredSide * 20, pitch], [preferredSide * 20, -pitch],
+            [-preferredSide * 20, pitch], [-preferredSide * 20, -pitch]
+        )
+    }
 
     const candidates = []
-    for (const angle of angles) {
-        const heading = angle === null
-            ? desiredAngle
-            : desiredAngle + angle * Math.PI / 180
-        const candidateSpeed = angle === null ? 0 : desiredSpeed
-        const targetX = Math.sin(heading) * candidateSpeed
-        const targetZ = Math.cos(heading) * candidateSpeed
+    const lookahead = Math.min(targetDistance, Math.max(
+        0.75,
+        state.sweepRadius * 3,
+        desiredSpeed * 1.5
+    ))
+    for (const [yawDegrees, pitchDegrees] of offsets) {
+        const yaw = yawDegrees * Math.PI / 180
+        const pitch = pitchDegrees * Math.PI / 180
+        const direction = [
+            forward[0] * Math.cos(yaw) * Math.cos(pitch) +
+                right[0] * Math.sin(yaw) * Math.cos(pitch) +
+                up[0] * Math.sin(pitch),
+            forward[1] * Math.cos(yaw) * Math.cos(pitch) +
+                right[1] * Math.sin(yaw) * Math.cos(pitch) +
+                up[1] * Math.sin(pitch),
+            forward[2] * Math.cos(yaw) * Math.cos(pitch) +
+                right[2] * Math.sin(yaw) * Math.cos(pitch) +
+                up[2] * Math.sin(pitch),
+        ]
+        const targetX = direction[0] * desiredSpeed
+        const targetY = direction[1] * desiredSpeed
+        const targetZ = direction[2] * desiredSpeed
         const changeX = targetX - state.velocity[0]
+        const changeY = targetY - state.velocityY
         const changeZ = targetZ - state.velocity[1]
-        const changeLength = Math.hypot(changeX, changeZ)
+        const changeLength = Math.hypot(changeX, changeY, changeZ)
         const changeScale = changeLength > 0
             ? Math.min(1, model.speed * 2 * deltaTime / changeLength)
             : 0
         const movementX = state.velocity[0] + changeX * changeScale
+        const movementY = state.velocityY + changeY * changeScale
         const movementZ = state.velocity[1] + changeZ * changeScale
+        const lookaheadEnd = [
+            state.position[0] + direction[0] * lookahead,
+            state.position[1] + direction[1] * lookahead,
+            state.position[2] + direction[2] * lookahead,
+        ]
         let collisionRisk = 0
         const staticHit = firstModelHit(
-            model, state.position,
-            [state.position[0] + movementX * deltaTime, state.position[1], state.position[2] + movementZ * deltaTime],
+            model, state.position, lookaheadEnd,
             obstacles
         )
-        if (staticHit) collisionRisk += 10
+        if (staticHit) collisionRisk += staticHit.time <= 0 ? 100 : 10 / staticHit.time
 
         for (const other of states) {
             if (other.model === model) continue
-
-            const relativeX = state.position[0] - other.position[0]
-            const relativeZ = state.position[2] - other.position[2]
-            const relativeMovementX = (movementX - other.velocity[0]) * 1.5
-            const relativeMovementZ = (movementZ - other.velocity[1]) * 1.5
-            const movementLengthSquared =
-                relativeMovementX * relativeMovementX +
-                relativeMovementZ * relativeMovementZ
-            const closestTime = movementLengthSquared > 1e-16
-                ? Math.max(0, Math.min(1,
-                    -(relativeX * relativeMovementX +
-                        relativeZ * relativeMovementZ) / movementLengthSquared))
-                : 0
-            const closestX = relativeX + relativeMovementX * closestTime
-            const closestZ = relativeZ + relativeMovementZ * closestTime
-            const combinedRadius = state.sweepRadius + other.sweepRadius
-            if (closestX * closestX + closestZ * closestZ >
-                combinedRadius * combinedRadius) continue
-
             const hit = sweepModels(model, state.position,
-                [state.position[0] + movementX * 1.5, state.position[1], state.position[2] + movementZ * 1.5],
+                lookaheadEnd,
                 other.model, other.position,
-                [other.position[0] + other.velocity[0] * 1.5, other.position[1], other.position[2] + other.velocity[1] * 1.5]
+                [
+                    other.position[0] + other.velocity[0] * lookahead / desiredSpeed,
+                    other.position[1] + other.velocityY * lookahead / desiredSpeed,
+                    other.position[2] + other.velocity[1] * lookahead / desiredSpeed,
+                ]
             )
-            if (hit) collisionRisk += 1 - hit.time * 0.5
+            if (hit) collisionRisk += hit.time <= 0 ? 100 : 5 / hit.time
         }
 
-        const progress = (movementX * desiredX + movementZ * desiredZ) /
+        const progress = (
+            movementX * desiredX +
+            movementY * desiredY +
+            movementZ * desiredZ
+        ) /
             (desiredSpeed * desiredSpeed)
         candidates.push({
-            angle,
+            yawDegrees,
+            pitchDegrees,
             movementX,
+            movementY,
             movementZ,
             collisionRisk,
             progress,
@@ -92,43 +136,49 @@ function getAvoidanceMovement(model, state, states, obstacles, desiredX, desired
         model.avoidanceClearTime = 0
     }
 
-    let best = null
-    for (const candidate of candidates) {
-        if (candidate.angle === 0 && previousAngle !== 0 &&
-            model.avoidanceClearTime < 0.25) continue
+    const safeCandidates = candidates.filter(
+        (candidate) => candidate.collisionRisk === 0
+    )
+    if (safeCandidates.length === 0) {
+        return { movementX: 0, movementY: 0, movementZ: 0, avoidanceStrength: 1 }
+    }
 
-        const angle = candidate.angle === null ? 0 : candidate.angle
+    let best = null
+    for (const candidate of safeCandidates) {
+        const angle = Math.hypot(candidate.yawDegrees, candidate.pitchDegrees)
         const switchPenalty = previousAngle === 0 ||
             model.avoidanceClearTime >= 0.25
             ? 0
-            : Math.abs(angle - previousAngle) * 0.01
+            : Math.abs(angle - Math.abs(previousAngle)) * 0.01
         const score = candidate.collisionRisk * 20 +
             (1 - candidate.progress) + switchPenalty +
-            (candidate.angle === null ? 2.5 : 0)
+            angle * 0.0002
         if (!best || score < best.score) {
             best = { ...candidate, score }
         }
     }
 
-    model.avoidanceAngle = best.angle === null ? previousAngle : best.angle
-    if (best.angle === 0) {
+    model.avoidanceAngle = best.yawDegrees === 0
+        ? best.pitchDegrees
+        : best.yawDegrees
+    if (best.yawDegrees === 0 && best.pitchDegrees === 0) {
         model.avoidanceAngle = 0
         model.avoidanceClearTime = 0
     }
-    const selectedAngle = Math.atan2(best.movementX, best.movementZ)
-    const angleDifference = Math.atan2(
-        Math.sin(selectedAngle - desiredAngle),
-        Math.cos(selectedAngle - desiredAngle)
-    )
+    const alignment = (
+        best.movementX * desiredX +
+        best.movementY * desiredY +
+        best.movementZ * desiredZ
+    ) / (desiredSpeed * Math.max(
+        1e-8,
+        Math.hypot(best.movementX, best.movementY, best.movementZ)
+    ))
     return {
         movementX: best.movementX,
+        movementY: best.movementY,
         movementZ: best.movementZ,
-        avoidanceStrength: Math.abs(angleDifference) / Math.PI,
+        avoidanceStrength: Math.acos(Math.max(-1, Math.min(1, alignment))) / Math.PI,
     }
-}
-
-export function createPathfindingObstacle(model){
-    return model
 }
 
 function hasNamedGunNode(node, pattern){
@@ -165,6 +215,7 @@ export class MovableModel extends ModelGLTF{
         this.avoidanceClearTime = 0
         this.flightVelocity = vec3.create()
         this.movementVelocity = [0, 0]
+        this.verticalMovementVelocity = 0
         this.turnSpeed = Math.PI * 2
         this.shuttlePaths = null
         this.shuttleTargets = null
@@ -179,11 +230,6 @@ export class MovableModel extends ModelGLTF{
         this.gun = null
         this.attackTarget = null
         this.attackRange = 0
-        this.pathRetryTime = 0
-        this.pathBlockedWarning = false
-        this.trafficProgressPath = null
-        this.trafficBestDistance = 0
-        this.trafficWaitTime = 0
     }
 
     static async create(gl,defines = {},legacyScale = this.modelScale){
@@ -252,9 +298,6 @@ export class MovableModel extends ModelGLTF{
         this.gatheredResources = null
         this.path = path
         this.pathIndex = 0
-        this.pathRetryTime = 0
-        this.pathBlockedWarning = false
-        this.trafficProgressPath = null
     }
 
     setAttackTarget(target, path, range){
@@ -297,9 +340,6 @@ export class MovableModel extends ModelGLTF{
         this.gatheredResources = null
         this.path = paths[0]
         this.pathIndex = 0
-        this.pathRetryTime = 0
-        this.pathBlockedWarning = false
-        this.trafficProgressPath = null
     }
 
     gatherResources(){
@@ -491,6 +531,7 @@ export class MovableModel extends ModelGLTF{
     getMovementState(index){
         const position = Array.from(this.position)
         const velocity = [0, 0]
+        let velocityY = 0
         const target = this.path[this.pathIndex]
         const destination = this.path[this.path.length - 1]
         if (this.isPlayerControlled) {
@@ -499,6 +540,7 @@ export class MovableModel extends ModelGLTF{
         } else if (target && !this.isGathering) {
             velocity[0] = this.movementVelocity[0]
             velocity[1] = this.movementVelocity[1]
+            velocityY = this.verticalMovementVelocity || 0
         }
 
         return {
@@ -506,6 +548,7 @@ export class MovableModel extends ModelGLTF{
             index,
             position,
             velocity,
+            velocityY,
             radius: this.collisionRadius,
             sweepRadius: getCollisionRadius(this),
             yielding: false,
@@ -557,7 +600,7 @@ export class MovableModel extends ModelGLTF{
         if (this.pathIndex < this.path.length - 1) {
             const movingObstacles = states
                 .filter((other) => other.model !== this)
-                .map((other) => createPathfindingObstacle(other.model))
+                .map((other) => other.model)
             for (let index = this.path.length - 1; index > this.pathIndex; index--) {
                 const point = this.path[index]
                 if (!firstModelHit(
@@ -572,8 +615,9 @@ export class MovableModel extends ModelGLTF{
 
         const target = this.path[this.pathIndex]
         const directionX = target[0] - state.position[0]
+        const directionY = target[1] - state.position[1]
         const directionZ = target[2] - state.position[2]
-        const distance = Math.hypot(directionX, directionZ)
+        const distance = Math.hypot(directionX, directionY, directionZ)
         const arrivalDistance = Math.min(0.005, this.speed * deltaTime * 0.02)
         if (distance <= 1e-8 ||
             (distance <= arrivalDistance && Math.hypot(...state.velocity) <= 0.25)) {
@@ -582,24 +626,28 @@ export class MovableModel extends ModelGLTF{
 
         const desiredSpeed = Math.min(
             this.speed,
-            distance * 4,
+            distance * 3,
             distance / deltaTime
         ) * (state.yielding ? 0.35 : 1)
         const desiredX = directionX / distance * desiredSpeed
+        const desiredY = directionY / distance * desiredSpeed
         const desiredZ = directionZ / distance * desiredSpeed
-        let { movementX, movementZ, avoidanceStrength } = getAvoidanceMovement(
+        let { movementX, movementY, movementZ, avoidanceStrength } = getAvoidanceMovement(
             this,
             state,
             states,
             obstacles,
             desiredX,
+            desiredY,
             desiredZ,
-            deltaTime
+            deltaTime,
+            distance
         )
 
-        const movementLength = Math.hypot(movementX, movementZ)
+        const movementLength = Math.hypot(movementX, movementY, movementZ)
         if (movementLength <= 1e-8) return { position: [...state.position] }
         movementX /= movementLength
+        movementY /= movementLength
         movementZ /= movementLength
 
         const targetRotation = Math.atan2(movementX, movementZ)
@@ -619,7 +667,7 @@ export class MovableModel extends ModelGLTF{
                 ? [...target]
                 : [
                     state.position[0] + movementX * step,
-                    state.position[1],
+                    state.position[1] + movementY * step,
                     state.position[2] + movementZ * step,
                 ],
             reachedTarget,
@@ -632,6 +680,7 @@ export class MovableModel extends ModelGLTF{
         if (!plan) {
             this.movementVelocity[0] = 0
             this.movementVelocity[1] = 0
+            this.verticalMovementVelocity = 0
             if (!this.isPlayerControlled && (this.roll !== 0 || this.pitch !== 0)) {
                 const smoothing = Math.exp(-5 * deltaTime)
                 const roll = this.roll * smoothing
@@ -648,6 +697,7 @@ export class MovableModel extends ModelGLTF{
         if (plan.stop) {
             this.movementVelocity[0] = 0
             this.movementVelocity[1] = 0
+            this.verticalMovementVelocity = 0
             this.path = []
             this.pathIndex = 0
             this.shuttlePaths = null
@@ -664,6 +714,8 @@ export class MovableModel extends ModelGLTF{
         if (deltaTime > 0) {
             this.movementVelocity[0] = (plan.position[0] - this.position[0]) / deltaTime
             this.movementVelocity[1] = (plan.position[2] - this.position[2]) / deltaTime
+            this.verticalMovementVelocity =
+                (plan.position[1] - this.position[1]) / deltaTime
         }
         vec3.copy(this.position, plan.position)
         if (!plan.reachedTarget) return
