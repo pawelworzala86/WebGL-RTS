@@ -38,7 +38,7 @@ export class Camera {
         this.followSmoothing = 8;
 
         this._mode = 'RTS';
-        this._modes = ['RTS', 'FPS', 'TPP'];
+        this._modes = ['RTS', 'FPS', 'TPP', 'TEST'];
         this.updateCameraVectors();
         this.mode = mode;
     }
@@ -48,7 +48,7 @@ export class Camera {
     }
 
     set modes(modes) {
-        const supportedModes = ['RTS', 'FPS', 'TPP'];
+        const supportedModes = ['RTS', 'FPS', 'TPP', 'TEST'];
         if (!Array.isArray(modes) ||
             modes.length === 0 ||
             modes.some((mode) => !supportedModes.includes(mode)) ||
@@ -65,7 +65,8 @@ export class Camera {
     }
 
     set mode(mode) {
-        if (!this._modes.includes(mode) || (mode === 'TPP' && !this.followTarget)) {
+        if (!this._modes.includes(mode) ||
+            (['TPP', 'TEST'].includes(mode) && !this.followTarget)) {
             throw new RangeError(`Unsupported camera mode: ${mode}`);
         }
         if (mode === this._mode) return;
@@ -84,10 +85,22 @@ export class Camera {
         this._mode = mode;
     }
 
-    follow(model) {
-        if (!this._modes.includes('TPP')) return false;
+    follow(model, mode = 'TPP') {
+        if (!this._modes.includes(mode) || !['TPP', 'TEST'].includes(mode)) return false;
         this.followTarget = model;
-        this._mode = 'TPP';
+        this._mode = mode;
+        if (mode === 'TEST') {
+            if (typeof model.getFlightBasis === 'function') {
+                const { forward } = model.getFlightBasis();
+                this.yaw = Math.atan2(forward[2], forward[0]) * 180 / Math.PI;
+                this.pitch = Math.asin(
+                    Math.max(-1, Math.min(1, forward[1]))
+                ) * 180 / Math.PI;
+            }
+            vec3.copy(this.target, model.position);
+            this.updateCameraVectors();
+            this.updatePositionFromTarget(this.followDistance);
+        }
         return true;
     }
 
@@ -105,9 +118,24 @@ export class Camera {
     }
 
     updateFollow(deltaTime) {
-        if (this.mode !== 'TPP' || !this.followTarget) return;
+        if (!['TPP', 'TEST'].includes(this.mode) || !this.followTarget) return;
 
         const model = this.followTarget;
+        if (this.mode === 'TEST') {
+            const desiredTarget = vec3.fromValues(...model.position);
+            const smoothing = 1 - Math.exp(-this.followSmoothing * deltaTime);
+            vec3.lerp(this.target, this.target, desiredTarget, smoothing);
+            const desiredPosition = vec3.create();
+            vec3.scaleAndAdd(
+                desiredPosition,
+                this.target,
+                this.front,
+                -this.followDistance
+            );
+            vec3.lerp(this.position, this.position, desiredPosition, smoothing);
+            return;
+        }
+
         const basis = model.getFlightBasis()
         const desiredPosition = vec3.fromValues(
             model.position[0] - basis.forward[0] * this.followDistance +
@@ -188,7 +216,7 @@ export class Camera {
 
     // Zooming (Scroll myszy)
     processMouseScroll(yoffset) {
-        if (this.mode === 'TPP') {
+        if (this.mode === 'TPP' || this.mode === 'TEST') {
             this.followDistance = Math.max(
                 2.5,
                 Math.min(12, this.followDistance * Math.exp(yoffset * this.zoomSensitivity))
@@ -224,10 +252,10 @@ export class Camera {
     }
 
     // Oblicza pozycję kamery na podstawie target, kątów i dystansu
-    updatePositionFromTarget() {
+    updatePositionFromTarget(distance = this.distance) {
         // Pozycja = Target - (Front * Distance)
         let offset = vec3.create();
-        vec3.scale(offset, this.front, this.distance);
+        vec3.scale(offset, this.front, distance);
         vec3.sub(this.position, this.target, offset);
     }
 }

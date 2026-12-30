@@ -193,8 +193,20 @@ export default function installCommands({
         }
     }
 
+    canvas.addEventListener('click', (event) => {
+        if (camera.mode !== 'TEST' || !camera.followTarget) return
+
+        const [pixelX, pixelY] = getCanvasPixel(event)
+        const point = getGroundPoint(pixelX, pixelY)
+        if (!point) return
+
+        const model = camera.followTarget
+        model.setPath([vec3.fromValues(point[0], model.position[1], point[2])])
+    })
+
     canvas.addEventListener('contextmenu', (event) => {
         event.preventDefault()
+        if (camera.mode === 'TEST' && event.cameraWasDragged) return
         const selectedModels = getSelectedModels()
 
         const [pixelX, pixelY] = getCanvasPixel(event)
@@ -208,12 +220,13 @@ export default function installCommands({
             return
         }
 
-        if (selectedModels.length === 0) return
         if (hit && hit.model instanceof ResourceModel) {
             sendSelectedModelsToResource(hit.model)
             return
         }
 
+        if (camera.mode === 'TEST') return
+        if (selectedModels.length === 0) return
         const point = getGroundPoint(pixelX, pixelY)
         if (!point) return
 

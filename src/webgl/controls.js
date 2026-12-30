@@ -4,6 +4,8 @@ import { getStaticObstacles } from './collision.js'
 export class Controls{
     constructor(canvas, camera, getSelectedModels, getModels, floorY = null){
         let isRotating = false;
+        let rightButtonStart = null;
+        let rightButtonDragged = false;
         this.camera = camera;
         this.getSelectedModels = getSelectedModels;
         this.getModels = getModels;
@@ -19,8 +21,10 @@ export class Controls{
             if (e.code === 'Tab') {
                 e.preventDefault();
                 if (!e.repeat) {
-                    if (this.camera.mode === 'TPP') {
-                        this.controlledModel.setPlayerControlled(false);
+                    if (['TPP', 'TEST'].includes(this.camera.mode)) {
+                        if (this.camera.mode === 'TPP' && this.controlledModel) {
+                            this.controlledModel.setPlayerControlled(false);
+                        }
                         this.controlledModel = null;
                         this.camera.mode = 'RTS';
                     } else {
@@ -29,7 +33,10 @@ export class Controls{
                             selectedModels[0] instanceof MovableModel
                             ? selectedModels[0]
                             : null
-                        if (model && this.camera.modes.includes('TPP')) {
+                        if (model && this.camera.modes.includes('TEST')) {
+                            this.controlledModel = model
+                            this.camera.follow(model, 'TEST')
+                        } else if (model && this.camera.modes.includes('TPP')) {
                             this.controlledModel = model
                             model.setPlayerControlled(true)
                             this.camera.follow(model)
@@ -55,17 +62,37 @@ export class Controls{
         
         // Myszy - Obrót (Prawy przycisk myszy)
         canvas.addEventListener('mousedown', (e) => {
-            if (e.button === 2) isRotating = true; // Prawy przycisk
+            if (e.button === 2) {
+                isRotating = true;
+                rightButtonStart = [e.clientX, e.clientY];
+                rightButtonDragged = false;
+            }
         });
         
         canvas.addEventListener('mouseup', (e) => {
-            if (e.button === 2) isRotating = false;
+            if (e.button === 2) {
+                isRotating = false;
+                if (rightButtonStart &&
+                    Math.hypot(
+                        e.clientX - rightButtonStart[0],
+                        e.clientY - rightButtonStart[1]
+                    ) >= 4) {
+                    rightButtonDragged = true;
+                }
+            }
         });
         
         canvas.addEventListener('mousemove', (e) => {
             if (this.camera.mode === 'TPP') {
                 this.controlledModel.turnPlayer(e.movementX, e.movementY, this.getFlightObstacles())
             } else if (isRotating) {
+                if (rightButtonStart &&
+                    Math.hypot(
+                        e.clientX - rightButtonStart[0],
+                        e.clientY - rightButtonStart[1]
+                    ) >= 4) {
+                    rightButtonDragged = true;
+                }
                 this.camera.processMouseOrbit(e.movementX, -e.movementY);
             }
         });
@@ -76,7 +103,12 @@ export class Controls{
         }, { passive: true });
         
         // Blokada menu kontekstowego po kliknięciu prawym klawiszem
-        canvas.addEventListener('contextmenu', e => e.preventDefault());
+        canvas.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            e.cameraWasDragged = rightButtonDragged;
+            rightButtonStart = null;
+            rightButtonDragged = false;
+        });
     }
     getFlightObstacles() {
         const models = this.getModels()
@@ -89,6 +121,7 @@ export class Controls{
     }
 
     processInput(dt) {
+        if (this.camera.mode === 'TEST') return;
         if (this.camera.mode === 'TPP') {
             this.controlledModel.updatePlayerFlight({
                 forward: Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS')),

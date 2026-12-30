@@ -439,7 +439,7 @@ class Engine {
             centerModel.position,
             'RTS'
         )
-        camera.modes = ['RTS']//['RTS', 'FPS', 'TPP']
+        camera.modes = ['RTS', 'TEST']
         const fog = new FogOfWar(bounds, player.name)
         const fogTexture = gl.createTexture()
         gl.activeTexture(gl.TEXTURE0)
@@ -539,7 +539,7 @@ class Engine {
             if (model instanceof MovableModel) {
                 model.setPath([])
                 if (controls.controlledModel === model) {
-                    model.setPlayerControlled(false)
+                    if (camera.mode === 'TPP') model.setPlayerControlled(false)
                     controls.controlledModel = null
                     camera.mode = 'RTS'
                 }

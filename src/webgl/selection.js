@@ -255,6 +255,7 @@ export default function createSelection({
 
     canvas.addEventListener('mousedown', (event) => {
         if (event.button !== 0) return
+        if (camera.mode === 'TEST') return
         selectionStart = { x: event.clientX, y: event.clientY }
         isDraggingSelection = false
     })
@@ -299,6 +300,7 @@ export default function createSelection({
     })
 
     canvas.addEventListener('click', (event) => {
+        if (camera.mode === 'TEST') return
         if (suppressNextClick) {
             suppressNextClick = false
             return
