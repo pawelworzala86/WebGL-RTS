@@ -170,6 +170,32 @@ test('automatic path checks respect the configured refresh interval', () => {
     assert.equal(pathRequests, 2)
 })
 
+test('path refreshes are distributed across frames for large fleets', () => {
+    const ships = Array.from({ length: 50 }, (_, index) => {
+        const ship = mover([index * 2 - 50, 0, 0])
+        ship.setPath([[0, 0, 10]])
+        return ship
+    })
+    const block = obstacle(BuildingModel, [0, 0, 5], 40)
+    let pathRequests = 0
+    const pathFinding = {
+        findPath() {
+            pathRequests++
+            return [[100, 100]]
+        },
+    }
+
+    updateMovements(ships.concat(block), 0.05, null, {}, new Map(), pathFinding, 200)
+    assert.ok(pathRequests > 0)
+    assert.ok(pathRequests < 20, `path checks were synchronized: ${pathRequests}`)
+
+    const firstRefresh = pathRequests
+    updateMovements(ships.concat(block), 0.05, null, {}, new Map(), pathFinding, 200)
+    assert.ok(pathRequests > firstRefresh)
+    assert.ok(pathRequests - firstRefresh < 20,
+        `path checks were synchronized: ${pathRequests - firstRefresh}`)
+})
+
 test('a large step cannot tunnel through a static obstacle', () => {
     const ship = mover([-4, 0, 0])
     ship.setPath([[4, 0, 0]])

@@ -6,4 +6,4 @@ Pracujesz jako starszy progrmista gier nad silnikiem WebGL RTS.
 - Front jest podpięty przez bezpośredine odnośniki z kodu JS do HTML
 
 ## Zadania
-- [ ] Znaleźć i nsprawić przyczynę zawieszania po około 5 minutach korzystania z silnika
+- [x] Znaleźć i nsprawić przyczynę zawieszania po około 5 minutach korzystania z silnika jak jest koło 50 modeli na scenie

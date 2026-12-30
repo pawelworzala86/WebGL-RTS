@@ -32,7 +32,10 @@ function createCollisionRoot(path) {
 
 function removeGeometryMeshes(node) {
     node.childrens = (node.childrens || []).filter((child) => {
-        if (child.geometry) return false
+        if (child.geometry) {
+            child.dispose?.()
+            return false
+        }
         removeGeometryMeshes(child)
         return true
     })
@@ -130,6 +133,7 @@ export class ModelGLTF extends Model{
             const collisionMesh = collisionMeshPath[collisionMeshPath.length - 1]
             const parent = collisionMeshPath[collisionMeshPath.length - 2]
             parent.childrens = parent.childrens.filter((child) => child !== collisionMesh)
+            collisionMesh.dispose()
         } else {
             const collisionNodePath = findNodePath(
                 model,

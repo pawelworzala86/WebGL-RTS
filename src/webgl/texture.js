@@ -1,5 +1,10 @@
+const whiteTextures = new WeakMap()
+const loadedTextures = new WeakMap()
+
 export class Texture{
     static createWhiteTexture(gl){
+        if (whiteTextures.has(gl)) return whiteTextures.get(gl)
+
         const texture = gl.createTexture()
         gl.bindTexture(gl.TEXTURE_2D, texture)
         gl.texImage2D(
@@ -17,6 +22,7 @@ export class Texture{
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+        whiteTextures.set(gl, texture)
         return texture
     }
 
@@ -66,7 +72,15 @@ export class Texture{
         return depthTex
     }
     static load(gl, url){
+        let textures = loadedTextures.get(gl)
+        if (!textures) {
+            textures = new Map()
+            loadedTextures.set(gl, textures)
+        }
+        if (textures.has(url)) return textures.get(url)
+
         const tex = gl.createTexture();
+        textures.set(url, tex)
         gl.bindTexture(gl.TEXTURE_2D, tex);
 
         const image = new Image();

@@ -10,6 +10,11 @@ function assignMovementPriorities(states) {
             const second = states[j]
             if (Math.hypot(...first.velocity) < 1e-8 ||
                 Math.hypot(...second.velocity) < 1e-8) continue
+            const dx = first.position[0] - second.position[0]
+            const dz = first.position[2] - second.position[2]
+            const sweepRange = first.sweepRadius + second.sweepRadius +
+                Math.hypot(...first.velocity) + Math.hypot(...second.velocity)
+            if (dx * dx + dz * dz > sweepRange * sweepRange) continue
             const hit = sweepModels(first.model, first.position,
                 [first.position[0] + first.velocity[0], first.position[1], first.position[2] + first.velocity[1]],
                 second.model, second.position,
@@ -37,7 +42,8 @@ function resolveMovementCollisions(states, plans) {
         return moved
     }
 
-    for (let iteration = 0; iteration < states.length; iteration++) {
+    const maxIterations = Math.min(states.length, 8)
+    for (let iteration = 0; iteration < maxIterations; iteration++) {
         let changed = false
         for (let i = 0; i < states.length; i++) {
             for (let j = i + 1; j < states.length; j++) {
@@ -74,7 +80,8 @@ function hasMovementIntent(model) {
 
 function resolveMovableOverlaps(models) {
     const recovering = new Set()
-    for (let iteration = 0; iteration < models.length; iteration++) {
+    const maxIterations = Math.min(models.length, 8)
+    for (let iteration = 0; iteration < maxIterations; iteration++) {
         let changed = false
         for (let i = 0; i < models.length; i++) {
             for (let j = i + 1; j < models.length; j++) {
@@ -224,20 +231,23 @@ export default function updateMovements(
     const movableModels = models.filter((model) => model instanceof MovableModel)
     const obstacles = getStaticObstacles(models)
     const recoveringModels = resolveMovableOverlaps(movableModels)
-    for (const model of movableModels) {
+    for (const [index, model] of movableModels.entries()) {
         if (model.shuttleTargets?.some((target) => !models.includes(target))) {
             model.setPath([])
         }
         if (recoveringModels.has(model)) continue
         const previousElapsed = model.pathFindingRefreshElapsed
-        const elapsed = (previousElapsed ?? pathFindingRefreshSeconds) + deltaTime
+        const initialElapsed = index === 0
+            ? pathFindingRefreshSeconds
+            : index / Math.max(1, movableModels.length) * pathFindingRefreshSeconds
+        const elapsed = (previousElapsed ?? initialElapsed) + deltaTime
         if (elapsed < pathFindingRefreshSeconds) {
             model.pathFindingRefreshElapsed = elapsed
             continue
         }
 
         model.pathFindingRefreshElapsed = elapsed % pathFindingRefreshSeconds
-        const pathCheckDeltaTime = previousElapsed === undefined ? deltaTime : elapsed
+        const pathCheckDeltaTime = elapsed
         updateBlockedPath(model, obstacles, movableModels, pathFinding, pathCheckDeltaTime)
         updateTrafficPath(model, movableModels, obstacles, pathFinding, pathCheckDeltaTime)
     }

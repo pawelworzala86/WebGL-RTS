@@ -1,4 +1,5 @@
 const { mat4, vec3 } = glMatrix
+const identityMatrix = mat4.create()
 
 export function copyCollisionGeometry(root) {
     const position = []
@@ -216,7 +217,7 @@ function getTree(model) {
 
 function getCollisionContext(model) {
     const tree = getTree(model)
-    const matrix = model.model || mat4.create()
+    const matrix = model.model || identityMatrix
     const scale = model.scale === undefined ? 1 : model.scale
     const cached = contexts.get(model)
     if (cached && cached.tree === tree && cached.scale === scale &&
@@ -292,7 +293,7 @@ export function getCollisionRadius(model) {
 function boundingSphere(model) {
     const geometry = model.collisionGeometry
     validateGeometry(geometry)
-    const matrix = model.model || mat4.create()
+    const matrix = model.model || identityMatrix
     const scale = model.scale === undefined ? 1 : model.scale
     const cached = spheres.get(model)
     if (cached && cached.geometry === geometry && cached.scale === scale &&
@@ -454,17 +455,26 @@ function containsPoint(context, point) {
 export function sweepModels(moving, start, end, other, otherStart = other.position, otherEnd = otherStart) {
     const sphereA = boundingSphere(moving)
     const sphereB = boundingSphere(other)
-    const relative = start.map((value, axis) =>
-        value + sphereA.center[axis] - otherStart[axis] - sphereB.center[axis]
-    )
-    const velocity = end.map((value, axis) =>
-        value - start[axis] - (otherEnd[axis] - otherStart[axis])
-    )
-    const speedSquared = dot(velocity, velocity)
+    const relativeX = start[0] + sphereA.center[0] - otherStart[0] - sphereB.center[0]
+    const relativeY = start[1] + sphereA.center[1] - otherStart[1] - sphereB.center[1]
+    const relativeZ = start[2] + sphereA.center[2] - otherStart[2] - sphereB.center[2]
+    const velocityX = end[0] - start[0] - (otherEnd[0] - otherStart[0])
+    const velocityY = end[1] - start[1] - (otherEnd[1] - otherStart[1])
+    const velocityZ = end[2] - start[2] - (otherEnd[2] - otherStart[2])
+    const speedSquared =
+        velocityX * velocityX + velocityY * velocityY + velocityZ * velocityZ
     const time = speedSquared > epsilon * epsilon
-        ? Math.max(0, Math.min(1, -dot(relative, velocity) / speedSquared)) : 0
-    if (Math.hypot(...relative.map((value, axis) => value + velocity[axis] * time)) >
-        sphereA.radius + sphereB.radius + epsilon) return null
+        ? Math.max(0, Math.min(1, -(
+            relativeX * velocityX +
+            relativeY * velocityY +
+            relativeZ * velocityZ
+        ) / speedSquared)) : 0
+    const closestDistanceSquared =
+        (relativeX + velocityX * time) ** 2 +
+        (relativeY + velocityY * time) ** 2 +
+        (relativeZ + velocityZ * time) ** 2
+    const combinedRadius = sphereA.radius + sphereB.radius + epsilon
+    if (closestDistanceSquared > combinedRadius * combinedRadius) return null
     const contextA = getCollisionContext(moving)
     const contextB = getCollisionContext(other)
     const a = contextA.tree

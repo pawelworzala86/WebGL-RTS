@@ -75,19 +75,31 @@ export class Mesh extends Scene{
         gl.useProgram(shader.program)
 
 
-        const matrix = mat4.create();
+        if (!this.renderMatrix) this.renderMatrix = mat4.create()
+        const matrix = this.renderMatrix
         mat4.multiply(matrix, modelMatrix, this.model)
 
-        let uniforms = Object.assign({}, parentUniforms,{
-            model: matrix,
-        })
-        uniforms = Object.assign(uniforms,activeMaterial.uniforms)
-        Uniform.set(gl,shader,uniforms)
+        if (!this.renderUniforms) this.renderUniforms = {}
+        Object.assign(this.renderUniforms, parentUniforms, { model: matrix },
+            activeMaterial.uniforms)
+        Uniform.set(gl,shader,this.renderUniforms)
 
         gl.bindVertexArray(vao)
         
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffer.indices);
         gl.drawElements(this.type, this.geometry.indices.length, gl.UNSIGNED_SHORT, 0);
+    }
+
+    dispose(){
+        if (this.vaos) {
+            for (const vao of this.vaos.values()) this.gl.deleteVertexArray?.(vao)
+            this.vaos.clear()
+        }
+        for (const buffer of Object.values(this.buffer || {})) {
+            this.gl.deleteBuffer?.(buffer)
+        }
+        this.buffer = {}
+        super.dispose()
     }
 }
 

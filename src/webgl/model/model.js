@@ -39,12 +39,15 @@ export class Model extends Scene{
     }
 
     render(uniforms, modelMatrix = mat4.create(), material = null){
-        const translation = mat4.create()
+        if (!this.translationMatrix) this.translationMatrix = mat4.create()
+        if (!this.positionedMatrix) this.positionedMatrix = mat4.create()
+        if (!this.scalingMatrix) this.scalingMatrix = mat4.create()
+        const translation = this.translationMatrix
         mat4.fromTranslation(translation, this.position)
 
-        const positionedMatrix = mat4.create()
+        const positionedMatrix = this.positionedMatrix
         mat4.multiply(positionedMatrix, modelMatrix, translation)
-        const scaling = mat4.create()
+        const scaling = this.scalingMatrix
         mat4.fromScaling(scaling, [this.scale, this.scale, this.scale])
         mat4.multiply(positionedMatrix, positionedMatrix, scaling)
         const inheritedMaterial = material ||

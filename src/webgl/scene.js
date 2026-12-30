@@ -8,10 +8,18 @@ export class Scene{
     }
     render(uniforms,modelMatrix=mat4.create(),material=null){
         for(const children of this.childrens){
-            const matrix = mat4.create();
+            if (!this.renderMatrix) this.renderMatrix = mat4.create()
+            const matrix = this.renderMatrix
             mat4.multiply(matrix, modelMatrix, this.model)
             children.render(uniforms,matrix,material)
         }
+    }
+
+    dispose(){
+        for (const child of this.childrens || []) {
+            child.dispose?.()
+        }
+        if (this.childrens) this.childrens.length = 0
     }
 }
 

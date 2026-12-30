@@ -1,10 +1,30 @@
 import http from './../http.js'
 
+const shaderCache = new WeakMap()
+
 export class Shader{
     constructor(gl){
         this.gl = gl
     }
     static async create(gl,name){
+        let shaders = shaderCache.get(gl)
+        if (!shaders) {
+            shaders = new Map()
+            shaderCache.set(gl, shaders)
+        }
+        if (shaders.has(name)) return shaders.get(name)
+
+        const creation = this.compile(gl, name)
+        shaders.set(name, creation)
+        try {
+            return await creation
+        } catch (error) {
+            shaders.delete(name)
+            throw error
+        }
+    }
+
+    static async compile(gl, name){
         const shader = new Shader(gl)
 
         var vertCode2 = await http.get('/shaders/'+name+'.vert')
@@ -29,6 +49,8 @@ export class Shader{
         gl.linkProgram(shaderProgram2);
 
         shader.program = shaderProgram2
+        gl.deleteShader(vertShader2)
+        gl.deleteShader(fragShader2)
 
         return shader
     }

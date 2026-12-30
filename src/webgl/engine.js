@@ -226,6 +226,7 @@ class Engine {
                     if (chargedOwner === this.player) {
                         this.settings.productionMessage = 'Brak surowców do budowy jednostki.'
                     }
+                    model.dispose()
                     return null
                 }
             }
@@ -272,6 +273,7 @@ class Engine {
                 }
                 botAI?.removeEntity(model)
             }
+            if (model && !this.models.includes(model)) model.dispose()
             if (chargedOwner && chargedCost) {
                 refundResources(chargedOwner.resources.storage, chargedCost)
             }
@@ -557,6 +559,7 @@ class Engine {
             if (intersectIndex !== -1) intersect.models.splice(intersectIndex, 1)
             selection.removeModel(model)
             weaponCooldowns.delete(model)
+            model.dispose()
 
             for (const other of engine.models) {
                 if (other.attackTarget === model ||
@@ -605,11 +608,9 @@ class Engine {
             lastTime = time
             frame = (frame + 1) % 4096
             if (time - lastGuiRefresh >= 100) {
-                const guiRefreshStart = performance.now()
                 engine.gui.refresh()
                 selection.refresh()
                 lastGuiRefresh = time
-                console.log(`[engine] GUI refresh: ${(performance.now() - guiRefreshStart).toFixed(2)} ms`)
             }
 
             const previousPositions = new Map(engine.models
@@ -669,7 +670,6 @@ class Engine {
             }
 
             if (time >= nextAIUpdate) {
-                const aiUpdateStart = performance.now()
                 nextAIUpdate = time + AI_REFRESH
                 for (const botAI of engine.botAIs) {
                     for (const shot of botAI.update(
@@ -682,7 +682,6 @@ class Engine {
                         spawnProjectile(shot.shooter, shot.target)
                     }
                 }
-                console.log(`[engine] AI update: ${(performance.now() - aiUpdateStart).toFixed(2)} ms`)
             }
 
             function renderWorld(targetBuffer, worldProjection, viewMatrix, drawStars = false) {
