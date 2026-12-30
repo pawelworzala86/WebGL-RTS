@@ -888,6 +888,33 @@ test('bot scouts hostile ships and sends battle ships toward their last known lo
     assert.deepEqual(bot.knownEnemyLocations.get(enemy).position, [-6, 0, 0])
 })
 
+test('bot limits expensive attack pathfinding after first enemy contact', () => {
+    const battles = Array.from({ length: 6 }, (_, index) => {
+        const ship = mover([-20 - index, 0, index])
+        setUnitType(ship, 'battle')
+        ship.group = 'bot'
+        return ship
+    })
+    const scout = mover([0, 0, 0])
+    scout.group = 'bot'
+    const enemy = mover([2, 0, 0])
+    enemy.group = 'player'
+    enemy.health = 100
+    const bot = new BotAI('bot', [...battles, scout], 'player')
+    let requests = 0
+    const pathFinding = {
+        findPath() {
+            requests++
+            return [[2, 0]]
+        },
+    }
+
+    bot.update(1000, [...battles, scout, enemy], pathFinding)
+
+    assert.equal(requests, 1)
+    assert.equal(battles.filter((ship) => ship.path.length > 0).length, 1)
+})
+
 test('bot balances mining and battle production using observed threats', async () => {
     const miner = mover([-5, 0, 5])
     setUnitType(miner, 'ship')

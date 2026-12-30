@@ -368,6 +368,7 @@ export class BotAI extends Player {
             building instanceof CenterModel && worldModels.includes(building)
         )
         const shots = []
+        let attackPathsPlanned = 0
         for (const ship of battleShips) {
             const isInSight = (target) => Math.hypot(
                 ship.position[0] - target.position[0],
@@ -461,6 +462,7 @@ export class BotAI extends Player {
                     ship.position[2] - destination[2]
                     ) > 0.75
                 if (destinationChanged || stoppedShort) {
+                    if (attackPathsPlanned >= 1) continue
                     if (time < (this.nextAttackAttemptByShip.get(ship) || 0)) continue
                     this.nextAttackAttemptByShip.set(ship, time + 1000)
                     if (!pathFinding) {
@@ -483,6 +485,7 @@ export class BotAI extends Player {
                         target: knownEnemyLocation.target,
                         position: [...destination],
                     })
+                    attackPathsPlanned++
                 }
                 continue
             }

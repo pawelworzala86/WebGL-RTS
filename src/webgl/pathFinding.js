@@ -116,35 +116,58 @@ export class PathFinding {
         costs[startIndex] = 0
         const previous = new Int32Array(cellCount + 1)
         previous.fill(-1)
-        const open = [startIndex]
+        const heuristic = (x, z) => {
+            const dx = Math.abs(goalX - x)
+            const dz = Math.abs(goalZ - z)
+            return Math.max(dx, dz) + (Math.SQRT2 - 1) * Math.min(dx, dz)
+        }
+        const open = []
+        const pushOpen = (index) => {
+            const entryX = index === cellCount ? startX : index % width
+            const entryZ = index === cellCount ? startZ : Math.floor(index / width)
+            const entry = [costs[index] + heuristic(entryX, entryZ), index]
+            let position = open.length
+            open.push(entry)
+            while (position > 0) {
+                const parent = Math.floor((position - 1) / 2)
+                if (open[parent][0] <= entry[0]) break
+                open[position] = open[parent]
+                position = parent
+            }
+            open[position] = entry
+        }
+        const popOpen = () => {
+            const first = open[0]
+            const last = open.pop()
+            if (open.length) {
+                let position = 0
+                while (true) {
+                    const left = position * 2 + 1
+                    if (left >= open.length) break
+                    const right = left + 1
+                    const child = right < open.length &&
+                        open[right][0] < open[left][0] ? right : left
+                    if (open[child][0] >= last[0]) break
+                    open[position] = open[child]
+                    position = child
+                }
+                open[position] = last
+            }
+            return first
+        }
+        pushOpen(startIndex)
         const closed = new Uint8Array(cellCount + 1)
         const directions = [
             [-1, -1], [0, -1], [1, -1],
             [-1, 0],              [1, 0],
             [-1, 1],  [0, 1],   [1, 1],
         ]
-        const heuristic = (x, z) => {
-            const dx = Math.abs(goalX - x)
-            const dz = Math.abs(goalZ - z)
-            return Math.max(dx, dz) + (Math.SQRT2 - 1) * Math.min(dx, dz)
-        }
-
         while (open.length) {
-            let bestPosition = 0
-            for (let i = 1; i < open.length; i++) {
-                const candidate = open[i]
-                const best = open[bestPosition]
-                const candidateX = candidate === cellCount ? startX : candidate % width
-                const candidateZ = candidate === cellCount ? startZ : Math.floor(candidate / width)
-                const bestX = best === cellCount ? startX : best % width
-                const bestZ = best === cellCount ? startZ : Math.floor(best / width)
-                if (costs[candidate] + heuristic(candidateX, candidateZ) <
-                    costs[best] + heuristic(bestX, bestZ)) {
-                    bestPosition = i
-                }
-            }
-
-            const current = open.splice(bestPosition, 1)[0]
+            const [score, current] = popOpen()
+            if (closed[current]) continue
+            const actualX = current === cellCount ? startX : current % width
+            const actualZ = current === cellCount ? startZ : Math.floor(current / width)
+            if (score > costs[current] + heuristic(actualX, actualZ) + 1e-12) continue
             if (current === goalIndex) {
                 const path = []
                 let index = current
@@ -192,7 +215,7 @@ export class PathFinding {
 
                 costs[next] = nextCost
                 previous[next] = current
-                if (!open.includes(next)) open.push(next)
+                pushOpen(next)
             }
         }
 
